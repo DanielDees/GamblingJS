@@ -184,7 +184,10 @@ public class CasinoEngine
 
     public void PlayRound()
     {
-        bool endRound = RollOnlySafe && SafeBetCount < 1;
+        // Equivalent to `SafeBetCount < 1` (the count is >= 1 iff one more doubled bet still
+        // fits in the bank) without the while/Math.Pow loop — this runs per round, and the
+        // full count is only needed for the 30Hz Player-tab display.
+        bool endRound = RollOnlySafe && !(PlayerCurrentBet * PlayerBetMulti < PlayerBank);
 
         if (!endRound)
         {

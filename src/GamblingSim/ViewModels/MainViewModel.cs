@@ -25,6 +25,10 @@ public class MainViewModel : ViewModelBase, IDisposable
     private long _lastLifetimeRolls;
     private DateTime _lastRateSample = DateTime.UtcNow;
 
+    private TurboSweep? _turbo;
+    private volatile bool _livePaused;
+    private int _lastTurboCells;
+
     /// <summary>Raised on the UI thread with the latest chart points (or empty when chart is off).</summary>
     public event Action<RollPoint[]>? ChartSnapshot;
 
@@ -34,12 +38,14 @@ public class MainViewModel : ViewModelBase, IDisposable
     public ICommand RestartCommand { get; }
     public ICommand ExportCsvCommand { get; }
     public ICommand ImportCsvCommand { get; }
+    public ICommand TurboCommand { get; }
 
     public MainViewModel()
     {
         RestartCommand = new RelayCommand(Restart);
         ExportCsvCommand = new RelayCommand(ExportCsv);
         ImportCsvCommand = new RelayCommand(ImportCsv);
+        TurboCommand = new RelayCommand(ToggleTurbo);
 
         _snapshotTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(33) };
         _snapshotTimer.Tick += (_, _) => Snapshot();
@@ -55,6 +61,13 @@ public class MainViewModel : ViewModelBase, IDisposable
         var sw = new Stopwatch();
         while (!ct.IsCancellationRequested)
         {
+            // While a turbo sweep runs it owns the sweep state; the live table waits.
+            if (_livePaused)
+            {
+                try { Task.Delay(100, ct).Wait(ct); } catch (OperationCanceledException) { break; }
+                continue;
+            }
+
             int rollRate, batch;
             lock (_engine.Sync) { rollRate = _engine.RollRate; batch = _engine.RollsPerBatch; }
 
@@ -138,7 +151,88 @@ public class MainViewModel : ViewModelBase, IDisposable
 
         if (chartPoints != null) ChartSnapshot?.Invoke(chartPoints);
         if (plotZ != null && PlotEnabled) PlotSnapshot?.Invoke(plotZ);
+
+        PollTurbo();
     }
+
+    private void PollTurbo()
+    {
+        if (_turbo == null) return;
+
+        if (!_turbo.IsFinished)
+        {
+            double secs = Math.Max(_turbo.Elapsed.Elapsed.TotalSeconds, 0.001);
+            long rolls = _turbo.RollsSoFar;
+            double rate = rolls / secs;
+            int done = _turbo.CellsDone;
+            double eta = done > 0 ? secs / done * (_turbo.CellsTotal - done) : 0;
+            TurboStatusText = $"TURBO {done}/{_turbo.CellsTotal} cells · {FormatRate(rate)} · ETA {eta:F0}s";
+
+            // Push the growing surface (incomplete cells are NaN; the mesh skips them).
+            if (done != _lastTurboCells && PlotEnabled)
+            {
+                _lastTurboCells = done;
+                PlotSnapshot?.Invoke(_turbo.CopyZ());
+            }
+            return;
+        }
+
+        // Finished: merge a complete run, discard a cancelled one.
+        var turbo = _turbo;
+        _turbo = null;
+        _livePaused = false;
+
+        if (!turbo.WasCancelled && turbo.CellsDone == turbo.CellsTotal)
+        {
+            double secs = turbo.Elapsed.Elapsed.TotalSeconds;
+            double[][] plotZ;
+            lock (_engine.Sync)
+            {
+                _engine.ReplacePlotData(turbo.ToPlotData());
+                _engine.PlotDirty = false;
+                plotZ = _engine.PlotZData.Select(r => r.ToArray()).ToArray();
+            }
+            if (PlotEnabled) PlotSnapshot?.Invoke(plotZ);
+            TurboStatusText = $"Turbo complete: {turbo.Rows}×{turbo.Cols} cells, "
+                + $"{turbo.RollsSoFar:N0} rolls in {secs:F1}s ({FormatRate(turbo.RollsSoFar / Math.Max(secs, 0.001))})";
+        }
+        else
+        {
+            TurboStatusText = "Turbo cancelled — partial results discarded";
+        }
+        Raise(nameof(TurboRunning));
+        Raise(nameof(TurboButtonText));
+    }
+
+    private static string FormatRate(double rate)
+        => rate >= 1_000_000 ? (rate / 1_000_000).ToString("F1") + "M rolls/s"
+         : rate >= 1_000 ? (rate / 1_000).ToString("F1") + "K rolls/s"
+         : rate.ToString("F0") + " rolls/s";
+
+    private void ToggleTurbo()
+    {
+        if (_turbo != null)
+        {
+            _turbo.Cancel();
+            return; // PollTurbo finalizes once the workers exit
+        }
+
+        _lastTurboCells = 0;
+        _livePaused = true;
+        lock (_engine.Sync) _turbo = new TurboSweep(_engine, TurboRows);
+        TurboStatusText = "TURBO starting…";
+        Raise(nameof(TurboRunning));
+        Raise(nameof(TurboButtonText));
+    }
+
+    public bool TurboRunning => _turbo != null;
+    public string TurboButtonText => _turbo != null ? "Stop Turbo Sweep" : "Start Turbo Sweep";
+
+    private int _turboRows = 50;
+    public int TurboRows { get => _turboRows; set => Set(ref _turboRows, Math.Clamp(value, 1, 1000)); }
+
+    private string _turboStatusText = "idle";
+    public string TurboStatusText { get => _turboStatusText; private set => Set(ref _turboStatusText, value); }
 
     // ---- Commands ----
 

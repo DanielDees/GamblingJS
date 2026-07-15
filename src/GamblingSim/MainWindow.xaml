@@ -4,7 +4,7 @@
         xmlns:h="http://helix-toolkit.org/wpf"
         xmlns:sp="clr-namespace:ScottPlot.WPF;assembly=ScottPlot.WPF"
         Title="GamblingSim — Casino Strategy Simulator"
-        Height="960" Width="1500"
+        Height="1020" Width="1500"
         Background="{StaticResource WindowBg}"
         WindowStartupLocation="CenterScreen">
 
@@ -80,6 +80,19 @@
             </Border>
         </DataTemplate>
 
+        <DataTemplate x:Key="TurboCard">
+            <Border Style="{StaticResource Card}">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource CardTitle}" Text="Turbo Sweep" Foreground="#FF6B4A"/>
+                    <DockPanel Style="{StaticResource CardRow}"><TextBlock Text="Sweep Rows (Bet Multi)"/><TextBox Text="{Binding TurboRows}"/></DockPanel>
+                    <TextBlock Foreground="{StaticResource TextDim}" TextWrapping="Wrap" Margin="0,2,0,6"
+                               Text="Columns = Start Bank Set Size, episodes per cell = Plot Point Set Size (SaveData tab). Runs the whole surface in parallel on all cores; the live table pauses while it works."/>
+                    <Button Content="{Binding TurboButtonText}" Command="{Binding TurboCommand}" Margin="0,2"/>
+                    <TextBlock Text="{Binding TurboStatusText}" TextWrapping="Wrap" Margin="0,6,0,0" Foreground="#FF6B4A"/>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+
         <DataTemplate x:Key="SaveDataCard">
             <Border Style="{StaticResource Card}">
                 <StackPanel>
@@ -101,15 +114,16 @@
 
     <Grid>
         <Grid.RowDefinitions>
+            <RowDefinition x:Name="TabsRow" Height="520" MinHeight="150"/>
             <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*"/>
+            <RowDefinition x:Name="VizRow" Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
         <!-- Tab strip mirroring the web app's tabs -->
         <TabControl Grid.Row="0" Margin="10,10,10,0" Padding="0,8,0,0">
             <TabItem Header="All">
-                <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="420">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <WrapPanel HorizontalAlignment="Center">
                         <ContentControl ContentTemplate="{StaticResource SettingsCard}" Content="{Binding}"/>
                         <ContentControl ContentTemplate="{StaticResource GeneralCard}" Content="{Binding}"/>
@@ -117,6 +131,7 @@
                         <ContentControl ContentTemplate="{StaticResource PlayerCard}" Content="{Binding}"/>
                         <ContentControl ContentTemplate="{StaticResource AutoRollerCard}" Content="{Binding}"/>
                         <ContentControl ContentTemplate="{StaticResource SaveDataCard}" Content="{Binding}"/>
+                        <ContentControl ContentTemplate="{StaticResource TurboCard}" Content="{Binding}"/>
                     </WrapPanel>
                 </ScrollViewer>
             </TabItem>
@@ -126,13 +141,19 @@
             <TabItem Header="Player"><ContentControl ContentTemplate="{StaticResource PlayerCard}" Content="{Binding}" HorizontalAlignment="Center"/></TabItem>
             <TabItem Header="AutoRoller"><ContentControl ContentTemplate="{StaticResource AutoRollerCard}" Content="{Binding}" HorizontalAlignment="Center"/></TabItem>
             <TabItem Header="SaveData"><ContentControl ContentTemplate="{StaticResource SaveDataCard}" Content="{Binding}" HorizontalAlignment="Center"/></TabItem>
+            <TabItem Header="Turbo"><ContentControl ContentTemplate="{StaticResource TurboCard}" Content="{Binding}" HorizontalAlignment="Center"/></TabItem>
         </TabControl>
 
+        <!-- Drag to trade space between the text section and the visualizations -->
+        <GridSplitter x:Name="VizSplitter" Grid.Row="1" Height="8" HorizontalAlignment="Stretch"
+                      Background="#2A2A33" ResizeDirection="Rows" ResizeBehavior="PreviousAndNext"
+                      Cursor="SizeNS"/>
+
         <!-- Visualizations -->
-        <Grid Grid.Row="1" Margin="10">
+        <Grid Grid.Row="2" Margin="10,2,10,2">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="*"/>
+                <ColumnDefinition x:Name="ChartCol" Width="*"/>
+                <ColumnDefinition x:Name="PlotCol" Width="*"/>
             </Grid.ColumnDefinitions>
 
             <Border Grid.Column="0" Style="{StaticResource Card}" Width="Auto" Margin="6"
@@ -148,29 +169,33 @@
                     VerticalAlignment="Stretch"
                     Visibility="{Binding PlotEnabled, Converter={StaticResource BoolToVis}}">
                 <DockPanel>
-                    <TextBlock DockPanel.Dock="Top" Style="{StaticResource CardTitle}" Text="Avg Net Profit % — Bet Multi × Start Bank"/>
+                    <DockPanel DockPanel.Dock="Top" LastChildFill="False">
+                        <TextBlock Style="{StaticResource CardTitle}" Text="Avg Net Profit % — Bet Multi × Start Bank" Margin="0,0,0,4"/>
+                        <Button DockPanel.Dock="Right" Content="Reset View" Padding="8,2" FontSize="11"
+                                Click="ResetView_Click"/>
+                    </DockPanel>
                     <h:HelixViewport3D x:Name="Viewport" Background="#17171C" ShowViewCube="False"
-                                       ZoomExtentsWhenLoaded="False">
+                                       ZoomExtentsWhenLoaded="False"
+                                       CameraRotationMode="Turntable"
+                                       ModelUpDirection="0,1,0"
+                                       RotateAroundMouseDownPoint="False"
+                                       ZoomAroundMouseDownPoint="True">
                         <h:HelixViewport3D.Camera>
-                            <PerspectiveCamera Position="60,60,90" LookDirection="-60,-55,-90" UpDirection="0,1,0" FieldOfView="45"/>
+                            <PerspectiveCamera Position="45,35,55" LookDirection="-45,-35,-55" UpDirection="0,1,0" FieldOfView="45"/>
                         </h:HelixViewport3D.Camera>
                         <h:DefaultLights/>
                         <ModelVisual3D x:Name="SurfaceVisual"/>
                     </h:HelixViewport3D>
                 </DockPanel>
             </Border>
-
-            <TextBlock Grid.ColumnSpan="2" HorizontalAlignment="Center" VerticalAlignment="Center"
-                       Foreground="{StaticResource TextDim}" FontSize="14"
-                       Text="Enable Chart / Plot in the Settings tab to see visualizations."
-                       x:Name="EmptyHint"/>
         </Grid>
 
         <!-- Status bar: the native-speed payoff -->
-        <Border Grid.Row="2" Background="{StaticResource PanelBg}" Padding="12,6">
+        <Border Grid.Row="3" Background="{StaticResource PanelBg}" Padding="12,6">
             <DockPanel>
                 <TextBlock Text="{Binding RollsPerSecondText}" Foreground="{StaticResource AccentSuccess}" FontWeight="Bold"/>
                 <TextBlock Text="{Binding SweepText}" Foreground="{StaticResource TextDim}" Margin="24,0,0,0"/>
+                <TextBlock Text="{Binding TurboStatusText}" Foreground="#FF6B4A" Margin="24,0,0,0"/>
                 <TextBlock HorizontalAlignment="Right" Foreground="{StaticResource TextDim}">
                     <Run Text="Dataset: "/><Run Text="{Binding SavedDatasetSize, Mode=OneWay}"/>
                 </TextBlock>

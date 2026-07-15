@@ -24,7 +24,7 @@ public partial class MainWindow : Window
         _vm.ChartSnapshot += UpdateChart;
         _vm.PlotSnapshot += UpdateSurface;
         _vm.PropertyChanged += OnVmPropertyChanged;
-        UpdateEmptyHint();
+        UpdateVizLayout();
 
         Closing += (_, _) => _vm.Dispose();
     }
@@ -32,11 +32,39 @@ public partial class MainWindow : Window
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(MainViewModel.ChartEnabled) or nameof(MainViewModel.PlotEnabled))
-            UpdateEmptyHint();
+            UpdateVizLayout();
     }
 
-    private void UpdateEmptyHint()
-        => EmptyHint.Visibility = (_vm.ChartEnabled || _vm.PlotEnabled) ? Visibility.Collapsed : Visibility.Visible;
+    /// <summary>
+    /// Give freed-up space to whatever is still visible: one enabled panel gets the
+    /// full width; with both disabled the whole visualization row collapses and the
+    /// text/tab section takes the window.
+    /// </summary>
+    private void UpdateVizLayout()
+    {
+        bool chart = _vm.ChartEnabled;
+        bool plot = _vm.PlotEnabled;
+        bool any = chart || plot;
+
+        ChartCol.Width = chart ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        PlotCol.Width = plot ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+
+        VizSplitter.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
+        if (any)
+        {
+            // Restore the split (the splitter may have left absolute heights behind).
+            TabsRow.Height = new GridLength(520);
+            TabsRow.MinHeight = 150;
+            VizRow.Height = new GridLength(1, GridUnitType.Star);
+        }
+        else
+        {
+            TabsRow.Height = new GridLength(1, GridUnitType.Star);
+            VizRow.Height = new GridLength(0);
+        }
+    }
+
+    private void ResetView_Click(object sender, RoutedEventArgs e) => Viewport.ZoomExtents(400);
 
     // ---- 2D history chart (Chart.js line chart equivalent) ----
 
@@ -114,10 +142,12 @@ public partial class MainWindow : Window
         int rows = z.Length;
         if (rows == 0) { SurfaceVisual.Content = null; return; }
 
+        // NaN cells (turbo cells still in flight) simply get no vertex.
         double zMin = double.MaxValue, zMax = double.MinValue;
         foreach (var row in z)
             foreach (var v in row)
             {
+                if (double.IsNaN(v)) continue;
                 if (v < zMin) zMin = v;
                 if (v > zMax) zMax = v;
             }
@@ -125,9 +155,13 @@ public partial class MainWindow : Window
         double zRange = Math.Max(zMax - zMin, 1e-9);
 
         // World scale: grid steps of 1 in X (bet multi) and Z (start bank); height normalized
-        // so the tallest surface is comparable to the grid footprint.
+        // so the tallest surface is comparable to the grid footprint. The mesh is centered at
+        // the origin so turntable rotation pivots on the model's center, not a corner.
         int maxCols = z.Max(r => r.Length);
         double heightScale = Math.Max(rows, maxCols) * 0.5 / zRange;
+        double xMid = (rows - 1) / 2.0;
+        double zMid = (maxCols - 1) / 2.0;
+        double yMid = zRange * heightScale / 2.0;
 
         var mesh = new MeshGeometry3D();
         var index = new Dictionary<(int r, int c), int>();
@@ -136,9 +170,10 @@ public partial class MainWindow : Window
         {
             for (int c = 0; c < z[r].Length; c++)
             {
+                if (double.IsNaN(z[r][c])) continue;
                 double t = (z[r][c] - zMin) / zRange;
                 index[(r, c)] = mesh.Positions.Count;
-                mesh.Positions.Add(new Point3D(r, (z[r][c] - zMin) * heightScale, c));
+                mesh.Positions.Add(new Point3D(r - xMid, (z[r][c] - zMin) * heightScale - yMid, c - zMid));
                 // Texture V maps normalized value into the vertical gradient brush.
                 mesh.TextureCoordinates.Add(new Point(0.5, 1 - t));
             }
@@ -146,15 +181,12 @@ public partial class MainWindow : Window
 
         for (int r = 0; r < rows - 1; r++)
         {
-            for (int c = 0; ; c++)
+            for (int c = 0; c < maxCols - 1; c++)
             {
-                if (!index.TryGetValue((r, c + 1), out int _)) break;
-                if (!index.TryGetValue((r + 1, c + 1), out int _)) break;
-
-                int i00 = index[(r, c)];
-                int i01 = index[(r, c + 1)];
-                int i10 = index[(r + 1, c)];
-                int i11 = index[(r + 1, c + 1)];
+                if (!index.TryGetValue((r, c), out int i00)) continue;
+                if (!index.TryGetValue((r, c + 1), out int i01)) continue;
+                if (!index.TryGetValue((r + 1, c), out int i10)) continue;
+                if (!index.TryGetValue((r + 1, c + 1), out int i11)) continue;
 
                 mesh.TriangleIndices.Add(i00); mesh.TriangleIndices.Add(i10); mesh.TriangleIndices.Add(i11);
                 mesh.TriangleIndices.Add(i00); mesh.TriangleIndices.Add(i11); mesh.TriangleIndices.Add(i01);
