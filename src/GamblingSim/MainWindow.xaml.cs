@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
 using System.Windows;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Media3D;
 using GamblingSim.Simulation;
@@ -14,6 +15,12 @@ public partial class MainWindow : Window
 {
     private readonly MainViewModel _vm = new();
     private bool _surfaceZoomed;
+
+    // Last-built surface + its world transform, for translating mouse hits back
+    // into (bet multi, start bank, value) hover labels.
+    private double[][]? _lastZ;
+    private PlotGrid _lastGrid;
+    private double _meshXMid, _meshZMid, _meshYMid, _meshHeightScale, _meshZMin;
 
     public MainWindow()
     {
@@ -65,6 +72,29 @@ public partial class MainWindow : Window
     }
 
     private void ResetView_Click(object sender, RoutedEventArgs e) => Viewport.ZoomExtents(400);
+
+    /// <summary>Plotly-style hover: name the grid cell under the cursor.</summary>
+    private void Viewport_MouseMove(object sender, MouseEventArgs e)
+    {
+        if (_lastZ == null) { HoverLabel.Text = ""; return; }
+
+        Point3D? hit = Viewport.FindNearestPoint(e.GetPosition(Viewport));
+        if (hit is not Point3D p) { HoverLabel.Text = ""; return; }
+
+        int r = (int)Math.Round(p.X + _meshXMid);
+        int c = (int)Math.Round(p.Z + _meshZMid);
+        if (r < 0 || r >= _lastZ.Length || c < 0 || c >= _lastZ[r].Length || double.IsNaN(_lastZ[r][c]))
+        {
+            HoverLabel.Text = "";
+            return;
+        }
+
+        double multi = _lastGrid.Multi0 + r * _lastGrid.MultiInc;
+        double bank = _lastGrid.Bank0 + c * _lastGrid.BankInc;
+        HoverLabel.Text = $"Bet Multi {multi:F2} · Start Bank {bank:F0} · Net {_lastZ[r][c]:+0.00;-0.00}%";
+    }
+
+    private void Viewport_MouseLeave(object sender, MouseEventArgs e) => HoverLabel.Text = "";
 
     // ---- 2D history chart (Chart.js line chart equivalent) ----
 
@@ -137,8 +167,11 @@ public partial class MainWindow : Window
 
     // ---- 3D surface (Plotly surface plot equivalent) ----
 
-    private void UpdateSurface(double[][] z)
+    private void UpdateSurface(double[][] z, PlotGrid grid)
     {
+        _lastZ = z;
+        _lastGrid = grid;
+
         int rows = z.Length;
         if (rows == 0) { SurfaceVisual.Content = null; return; }
 
@@ -162,6 +195,9 @@ public partial class MainWindow : Window
         double xMid = (rows - 1) / 2.0;
         double zMid = (maxCols - 1) / 2.0;
         double yMid = zRange * heightScale / 2.0;
+
+        _meshXMid = xMid; _meshZMid = zMid; _meshYMid = yMid;
+        _meshHeightScale = heightScale; _meshZMin = zMin;
 
         var mesh = new MeshGeometry3D();
         var index = new Dictionary<(int r, int c), int>();

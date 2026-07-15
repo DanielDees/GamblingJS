@@ -11,6 +11,9 @@ using Microsoft.Win32;
 
 namespace GamblingSim.ViewModels;
 
+/// <summary>Axis definition of a Z matrix: cell (row, col) = (Multi0 + row*MultiInc, Bank0 + col*BankInc).</summary>
+public readonly record struct PlotGrid(double Multi0, double MultiInc, double Bank0, double BankInc);
+
 /// <summary>
 /// Owns the engine, runs the simulation loop on a background thread, and snapshots
 /// engine state onto bindable properties ~30x/sec. The web app did simulation,
@@ -32,8 +35,12 @@ public class MainViewModel : ViewModelBase, IDisposable
     /// <summary>Raised on the UI thread with the latest chart points (or empty when chart is off).</summary>
     public event Action<RollPoint[]>? ChartSnapshot;
 
-    /// <summary>Raised on the UI thread when the Z matrix changed (new sweep cell or CSV import).</summary>
-    public event Action<double[][]>? PlotSnapshot;
+    /// <summary>Raised on the UI thread when the Z matrix changed (new sweep cell, turbo progress, or CSV import).</summary>
+    public event Action<double[][], PlotGrid>? PlotSnapshot;
+
+    private PlotGrid EngineGridNoLock() => new(
+        _engine.SweepMultiOrigin, _engine.PlayerBetMultiIncrement,
+        _engine.SweepBankOrigin, _engine.PlayerStartBankIncrement);
 
     public ICommand RestartCommand { get; }
     public ICommand ExportCsvCommand { get; }
@@ -95,9 +102,11 @@ public class MainViewModel : ViewModelBase, IDisposable
     {
         RollPoint[]? chartPoints = null;
         double[][]? plotZ = null;
+        PlotGrid grid;
 
         lock (_engine.Sync)
         {
+            grid = EngineGridNoLock();
             Wins = _engine.Wins;
             TotalRolls = _engine.TotalRolls;
             WinRateText = _engine.WinRate.ToString("F2") + "%";
@@ -150,7 +159,7 @@ public class MainViewModel : ViewModelBase, IDisposable
         }
 
         if (chartPoints != null) ChartSnapshot?.Invoke(chartPoints);
-        if (plotZ != null && PlotEnabled) PlotSnapshot?.Invoke(plotZ);
+        if (plotZ != null && PlotEnabled) PlotSnapshot?.Invoke(plotZ, grid);
 
         PollTurbo();
     }
@@ -172,7 +181,8 @@ public class MainViewModel : ViewModelBase, IDisposable
             if (done != _lastTurboCells && PlotEnabled)
             {
                 _lastTurboCells = done;
-                PlotSnapshot?.Invoke(_turbo.CopyZ());
+                PlotSnapshot?.Invoke(_turbo.CopyZ(),
+                    new PlotGrid(_turbo.Multi0, _turbo.MultiInc, _turbo.Bank0, _turbo.BankInc));
             }
             return;
         }
@@ -186,13 +196,15 @@ public class MainViewModel : ViewModelBase, IDisposable
         {
             double secs = turbo.Elapsed.Elapsed.TotalSeconds;
             double[][] plotZ;
+            PlotGrid grid;
             lock (_engine.Sync)
             {
                 _engine.ReplacePlotData(turbo.ToPlotData());
                 _engine.PlotDirty = false;
                 plotZ = _engine.PlotZData.Select(r => r.ToArray()).ToArray();
+                grid = EngineGridNoLock();
             }
-            if (PlotEnabled) PlotSnapshot?.Invoke(plotZ);
+            if (PlotEnabled) PlotSnapshot?.Invoke(plotZ, grid);
             TurboStatusText = $"Turbo complete: {turbo.Rows}×{turbo.Cols} cells, "
                 + $"{turbo.RollsSoFar:N0} rolls in {secs:F1}s ({FormatRate(turbo.RollsSoFar / Math.Max(secs, 0.001))})";
         }
@@ -238,8 +250,15 @@ public class MainViewModel : ViewModelBase, IDisposable
 
     private void Restart()
     {
-        lock (_engine.Sync) _engine.HardReset();
+        PlotGrid grid;
+        lock (_engine.Sync)
+        {
+            _engine.ResetSweep();
+            _engine.PlotDirty = false;
+            grid = EngineGridNoLock();
+        }
         ChartSnapshot?.Invoke(Array.Empty<RollPoint>());
+        PlotSnapshot?.Invoke(Array.Empty<double[]>(), grid);
     }
 
     private void ExportCsv()
@@ -263,13 +282,15 @@ public class MainViewModel : ViewModelBase, IDisposable
 
         var data = PlotCsv.Parse(File.ReadAllText(dialog.FileName));
         double[][] plotZ;
+        PlotGrid grid;
         lock (_engine.Sync)
         {
             _engine.ReplacePlotData(data);
             plotZ = _engine.PlotZData.Select(r => r.ToArray()).ToArray();
             _engine.PlotDirty = false;
+            grid = EngineGridNoLock();
         }
-        PlotSnapshot?.Invoke(plotZ);
+        PlotSnapshot?.Invoke(plotZ, grid);
     }
 
     public void Dispose()
@@ -297,9 +318,11 @@ public class MainViewModel : ViewModelBase, IDisposable
     public double CasinoWinOdds { get => ReadEngine(e => e.CasinoWinOdds); set => WriteEngine(e => e.CasinoWinOdds = Math.Clamp(value, 0, 100)); }
     public double CasinoMinBet { get => ReadEngine(e => e.CasinoMinBet); set => WriteEngine(e => e.CasinoMinBet = value); }
 
-    public double PlayerStartBank { get => ReadEngine(e => e.PlayerStartBank); set => WriteEngine(e => e.PlayerStartBank = value); }
+    // User edits to start bank / bet multi also move the canonical sweep-grid origin;
+    // the sweep's own advancement never does.
+    public double PlayerStartBank { get => ReadEngine(e => e.PlayerStartBank); set => WriteEngine(e => { e.PlayerStartBank = value; e.SweepBankOrigin = value; }); }
     public double PlayerMaxBank { get => ReadEngine(e => e.PlayerMaxBank); set => WriteEngine(e => e.PlayerMaxBank = value); }
-    public double PlayerBetMulti { get => ReadEngine(e => e.PlayerBetMulti); set => WriteEngine(e => e.PlayerBetMulti = value); }
+    public double PlayerBetMulti { get => ReadEngine(e => e.PlayerBetMulti); set => WriteEngine(e => { e.PlayerBetMulti = value; e.SweepMultiOrigin = value; }); }
     public double PlayerStartBankIncrement { get => ReadEngine(e => e.PlayerStartBankIncrement); set => WriteEngine(e => e.PlayerStartBankIncrement = value); }
     public double PlayerBetMultiIncrement { get => ReadEngine(e => e.PlayerBetMultiIncrement); set => WriteEngine(e => e.PlayerBetMultiIncrement = value); }
 

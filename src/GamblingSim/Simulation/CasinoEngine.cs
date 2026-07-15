@@ -21,9 +21,7 @@ public class CasinoEngine
 
     // ---- Settings (mirror game.js data) ----
     public int History = 80;
-    // The web app defaulted these off because chart redraws competed with the sim on the
-    // main thread. Rendering is decoupled here, so they default on.
-    public bool ChartEnabled = true;
+    public bool ChartEnabled = false;
     public bool PlotEnabled = true;
 
     public int RollRate = 200;            // batches per second (web: default_roll_rate)
@@ -41,6 +39,13 @@ public class CasinoEngine
     public double PlayerStartBankIncrement = 5;
     public double PlayerBetMultiIncrement = 0.01;
     public double PlayerBetMulti = 2.70;
+
+    // The canonical sweep grid: the Z matrix cell (row, col) always means
+    // (SweepMultiOrigin + row*multiInc, SweepBankOrigin + col*bankInc). The sweep drifts
+    // PlayerBetMulti/PlayerStartBank as it advances; the origins only move when the USER
+    // sets them, so live rows, turbo rows, imports, and hover labels all agree on axes.
+    public double SweepMultiOrigin = 2.70;
+    public double SweepBankOrigin = 10;
 
     public int PlotStartBankDataSetSize = 50;
     public int PlotPointDataSetSize = 3000;
@@ -236,8 +241,10 @@ public class CasinoEngine
         {
             PlotZData.Add(new List<double>());
             PlayerBetMulti += PlayerBetMultiIncrement;
-            PlayerStartBank = PlayerStartBankIncrement;
-            PlayerMaxBank = PlayerStartBankIncrement;
+            // The web app reset to the bare increment here, which made every row after the
+            // first sample a shifted bank range. Rows must stay on the canonical grid.
+            PlayerStartBank = SweepBankOrigin;
+            PlayerMaxBank = SweepBankOrigin;
         }
 
         PlotDirty = true;
@@ -267,21 +274,37 @@ public class CasinoEngine
 
     public void ClearChart() => ChartPoints.Clear();
 
-    /// <summary>Replace the Z matrix (CSV import) and re-seat the sweep the way parseCSV does.</summary>
+    /// <summary>
+    /// Replace the Z matrix (CSV import or a completed turbo run) and re-seat the sweep on
+    /// the next fresh row of the canonical grid, so live collection continues seamlessly.
+    /// </summary>
     public void ReplacePlotData(List<List<double>> data)
     {
         SavedRolls.Clear();
         SavedNetProfit.Clear();
 
         PlotZData.Clear();
-        PlotZData.AddRange(data);
-        if (PlotZData.Count == 0) PlotZData.Add(new List<double>());
+        PlotZData.AddRange(data.Where(r => r.Count > 0));
+        int rows = PlotZData.Count;
+        PlotZData.Add(new List<double>()); // the row the live sweep fills next
 
-        PlayerStartBank = 10 + (PlotZData[0].Count * PlayerStartBankIncrement);
-        PlayerMaxBank = PlayerStartBank;
-        PlayerBetMulti = 2.70 + (PlotZData.Count * PlayerBetMultiIncrement);
+        PlayerBetMulti = SweepMultiOrigin + rows * PlayerBetMultiIncrement;
+        PlayerStartBank = SweepBankOrigin;
+        PlayerMaxBank = SweepBankOrigin;
 
         SoftReset();
+        PlotDirty = true;
+    }
+
+    /// <summary>Full restart: sweep back to the grid origin, surface and datasets cleared.</summary>
+    public void ResetSweep()
+    {
+        PlayerBetMulti = SweepMultiOrigin;
+        PlayerStartBank = SweepBankOrigin;
+        PlayerMaxBank = SweepBankOrigin;
+        PlotZData.Clear();
+        PlotZData.Add(new List<double>());
+        HardReset();
         PlotDirty = true;
     }
 }

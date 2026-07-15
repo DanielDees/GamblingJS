@@ -11,14 +11,16 @@ namespace GamblingSim.Simulation;
 /// Monte Carlo experiment, so cells are farmed out to ProcessorCount-1 workers, each
 /// with a private RNG and a register-friendly local-variable copy of the round loop.
 ///
-/// Episode semantics mirror CasinoEngine.PlayRound exactly, with one documented
-/// deviation: the softlock termination rule is evaluated at episode boundaries
-/// (using that episode's final win rate) instead of after every roll. Statistically
-/// the resulting surface is identical; it just lets each cell be self-contained.
+/// Episode semantics mirror CasinoEngine.PlayRound exactly. Each cell runs exactly
+/// PlotPointDataSetSize episodes: that is what the live sweep's softlock rule works
+/// out to as well — once the dataset reaches that size, the per-roll check fires
+/// within the first roll or two of the next episode (whenever the young episode's
+/// running win rate exceeds 50 + avg-net-profit-%), so the recorded value is the
+/// average over exactly that many episodes.
 ///
-/// Unlike the live engine's sweep (which resets the bank to the increment after the
-/// first row — a quirk of the original JS), every row here uses bank0 + col*increment,
-/// i.e. what row 0 does.
+/// The grid is the engine's canonical sweep grid (SweepMultiOrigin/SweepBankOrigin),
+/// NOT the live-drifted PlayerBetMulti/PlayerStartBank, so turbo rows and live rows
+/// land on the same axes.
 /// </summary>
 public class TurboSweep
 {
@@ -39,6 +41,11 @@ public class TurboSweep
     private readonly double _multi0, _multiInc, _bank0, _bankInc;
     private readonly int _episodesPerCell;
 
+    public double Multi0 => _multi0;
+    public double MultiInc => _multiInc;
+    public double Bank0 => _bank0;
+    public double BankInc => _bankInc;
+
     public TurboSweep(CasinoEngine engine, int rows)
     {
         Rows = Math.Max(1, rows);
@@ -47,9 +54,9 @@ public class TurboSweep
         _payoutRate = engine.CasinoPayoutRate;
         _winOdds = engine.CasinoWinOdds;
         _minBet = engine.CasinoMinBet;
-        _multi0 = engine.PlayerBetMulti;
+        _multi0 = engine.SweepMultiOrigin;
         _multiInc = engine.PlayerBetMultiIncrement;
-        _bank0 = engine.PlayerStartBank;
+        _bank0 = engine.SweepBankOrigin;
         _bankInc = engine.PlayerStartBankIncrement;
         _episodesPerCell = engine.PlotPointDataSetSize;
 
@@ -112,16 +119,16 @@ public class TurboSweep
     }
 
     /// <summary>
-    /// Run episodes at one (multi, bank) coordinate until the softlock rule fires;
-    /// returns the cell's average net profit as % of the start bank.
+    /// Run exactly PlotPointDataSetSize episodes at one (multi, bank) coordinate and
+    /// return the average net profit as % of the start bank — the same quantity the
+    /// live sweep records (see the class remarks on why the counts match).
     /// The sweep locks max bank to start bank, exactly like the live engine's sweep.
     /// </summary>
     private double RunCell(double multi, double startBank, Random rng, ref long rolls, CancellationToken ct)
     {
         double sumNet = 0;
-        int episodes = 0;
 
-        while (true)
+        for (int episode = 0; episode < _episodesPerCell; episode++)
         {
             if (ct.IsCancellationRequested) return double.NaN;
 
@@ -154,14 +161,9 @@ public class TurboSweep
             }
 
             rolls += episodeRolls;
-            episodes++;
             sumNet += takeHome + bank - startBank;
-
-            double winRate = episodeRolls > 0 ? wins * 100.0 / episodeRolls : 0;
-            double avgPct = (sumNet / episodes) / startBank * 100;
-
-            if ((episodes >= _episodesPerCell && avgPct < -(50 - winRate)) || episodes > 50000)
-                return avgPct;
         }
+
+        return (sumNet / _episodesPerCell) / startBank * 100;
     }
 }
