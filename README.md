@@ -45,8 +45,8 @@ semantics and CSV schema 1:1 compatible, then goes considerably further:
   without recomputing finished rows.
 
 ### UI (WPF, MVVM)
-- Tabbed dark-theme main window: game settings, sweep settings, leaderboard,
-  model card, save data. Live status bar with roll rate and progress.
+- Tabbed dark-theme main window: game settings, casino rules, heatmap/sweep
+  config, leaderboard, model card. Live status bar with roll rate and progress.
 - **3D surface heatmap** (HelixToolkit): turntable rotation about the model center,
   Plotly-style hover labels naming the exact (multi, bank) cell, height-normalized
   gradient coloring, resizable via a layout splitter.
@@ -55,6 +55,23 @@ semantics and CSV schema 1:1 compatible, then goes considerably further:
   take-home, and net-profit traces over time, driven by a shared engine config
   serialized to JSON.
 - CSV export/import of surfaces, schema-compatible with the old web app.
+
+### Real-world roulette presets
+
+The Settings card has a **Presets** dropdown (European / American roulette,
+red-black) that fills the casino and bank settings with real table values —
+exact win odds (18/37 and 18/38), 1× payout, $10 outside minimum, $1,000 table
+maximum, and a real-dollar bank scale — then restarts the sweep.
+
+The table max is deliberately **not enforced in simulation**: the sandbox stays
+uncapped so any regime can be explored. Instead, a **"casino best on grid"**
+readout runs the analytic model with the table limit applied to the bet ladder
+and shows the best cell a real table would allow, next to the uncapped optimum.
+A neat corollary the model makes obvious: since every dollar wagered loses the
+house edge (`E[net] = −edge · E[wagered]`), a table limit acts as a *forced
+stop-loss* — the capped optimum is always **less** negative than the uncapped
+one. Casinos cap bets to protect themselves from variance, not from Martingale
+expectation; the limit actually shrinks the player's expected loss.
 
 ### The analytic model (`Simulation/AnalyticModel.cs`)
 
@@ -77,6 +94,9 @@ net %  = E[net] / startBank · 100
   the shape is identical at any winrate.
 - K is computed with the simulator's exact floating-point operation sequence, so
   boundary cells can't disagree by rounding.
+- `Evaluate`/`Surface`/`Optimum` take an optional max-bet cap: the ladder stops
+  where the casino would refuse the next raise. Uncapped callers are untouched
+  (bit-identical); the cap powers the "casino best on grid" readout.
 - Globally, `E[net] = −(1 − p(1+R)) · E[total wagered]`: with any house edge, every
   strategy on the surface is provably EV-negative. There is no crest that "tops out"
   positive.
@@ -112,6 +132,7 @@ src/GamblingSim/
     CasinoEngine.cs     game rules + Welford/CI cell accumulators
     TurboSweep.cs       parallel additive grid sweep
     AnalyticModel.cs    closed-form surface, optimum finder, house-edge readout
+    CasinoPresets.cs    real-world roulette table presets
     Leaderboard.cs      best-cell tracking
     PlotCsv.cs          web-app-compatible CSV export/import
     ReportConfig.cs     JSON config handoff to report windows

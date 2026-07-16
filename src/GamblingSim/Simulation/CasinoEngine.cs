@@ -35,7 +35,7 @@ public class CasinoEngine
     public double CasinoPayoutRate = 1;
     public double CasinoWinOdds = 48.6;
     public double CasinoMinBet = 1;
-    public double CasinoMaxBet = 25000;   // declared in web app, not yet used by logic
+    public double CasinoMaxBet = 25000;   // informational: never caps sim bets, only the "casino best on grid" readout
 
     public double PlayerStartBank = 10;
     public double PlayerMaxBank = 10;

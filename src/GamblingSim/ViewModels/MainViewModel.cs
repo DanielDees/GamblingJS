@@ -230,7 +230,7 @@ public class MainViewModel : ViewModelBase, IDisposable
         CellResult[]? newResults = null;
         PlotGrid grid = default;
         (int Rows, int Cols, double Multi0, double MultiInc, double Bank0, double BankInc,
-            double MinBet, double Odds, double Payout) modelKey = default;
+            double MinBet, double Odds, double Payout, double MaxBet) modelKey = default;
         bool sampleTick = false;
 
         EngineLocked(() =>
@@ -247,12 +247,6 @@ public class MainViewModel : ViewModelBase, IDisposable
             CiReadoutText = _engine.CellEpisodes < 2
                 ? "collecting…"
                 : $"±{ciHw:F2}% @ {_engine.CellEpisodes:N0} eps";
-            SavedDatasetSize = _engine.SavedDatasetSize;
-            SavedPositiveRateText = _engine.SavedDataPositiveRate.ToString("F2");
-            SavedAvgRollsText = _engine.SavedAverageRolls.ToString("F2");
-            SavedAvgNetProfitText = _engine.SavedAverageNetProfit.ToString("F2");
-            SavedAvgNetProfitPctText = _engine.SavedAverageNetProfitPercent.ToString("F2") + "%";
-
             int row = _engine.PlotZData.Count;
             int col = _engine.PlotZData[^1].Count;
             SweepText = $"Sweep: bet-multi row {row} · start-bank col {col}/{_engine.PlotStartBankDataSetSize}";
@@ -288,7 +282,8 @@ public class MainViewModel : ViewModelBase, IDisposable
                 modelKey = (rows, cols,
                     _engine.SweepMultiOrigin, _engine.PlayerBetMultiIncrement,
                     _engine.SweepBankOrigin, _engine.PlayerStartBankIncrement,
-                    _engine.CasinoMinBet, _engine.CasinoWinOdds, _engine.CasinoPayoutRate);
+                    _engine.CasinoMinBet, _engine.CasinoWinOdds, _engine.CasinoPayoutRate,
+                    _engine.CasinoMaxBet);
             }
         });
 
@@ -310,6 +305,16 @@ public class MainViewModel : ViewModelBase, IDisposable
                 ModelReadoutText = double.IsFinite(best.NetPct)
                     ? edgeLine + $"\nModel best on this grid: multi {best.Multi:F2} · bank {best.Bank:F0} → {best.NetPct:+0.00;-0.00}%"
                     : edgeLine;
+
+                // The same optimum with the table's max bet enforced in the ladder — the
+                // real-casino ceiling next to the uncapped sandbox (the sim never caps bets).
+                var capped = AnalyticModel.Optimum(key.Rows, key.Cols, key.Multi0, key.MultiInc,
+                    key.Bank0, key.BankInc, key.MinBet, key.Odds, key.Payout, key.MaxBet);
+                string capLabel = $"Casino best on this grid (table max ${key.MaxBet:N0}): ";
+                CasinoBestText = !double.IsFinite(capped.NetPct)
+                    ? capLabel + "no strategy places a bet under this cap."
+                    : capLabel + $"multi {capped.Multi:F2} · bank {capped.Bank:F0} → {capped.NetPct:+0.00;-0.00}%"
+                        + (capped == best ? " (cap never binds here)" : "");
             });
         }
 
@@ -473,7 +478,7 @@ public class MainViewModel : ViewModelBase, IDisposable
     private PlotGrid _lastRawGrid;
     private (int, int, PlotGrid, double, double, double) _analyticKey;
     private (int Rows, int Cols, double Multi0, double MultiInc, double Bank0, double BankInc,
-        double MinBet, double Odds, double Payout) _lastModelKey;
+        double MinBet, double Odds, double Payout, double MaxBet) _lastModelKey;
 
     /// <summary>0 = Simulated · 1 = Analytic · 2 = Analytic (Fast, no hover) · 3 = Residual (sim − model).</summary>
     private int _surfaceView;
@@ -514,6 +519,9 @@ public class MainViewModel : ViewModelBase, IDisposable
 
     private string _modelReadoutText = "…";
     public string ModelReadoutText { get => _modelReadoutText; private set => Set(ref _modelReadoutText, value); }
+
+    private string _casinoBestText = "…";
+    public string CasinoBestText { get => _casinoBestText; private set => Set(ref _casinoBestText, value); }
 
     private string _validationText = "Not yet run.";
     public string ValidationText { get => _validationText; private set => Set(ref _validationText, value); }
@@ -726,6 +734,43 @@ public class MainViewModel : ViewModelBase, IDisposable
     public double CasinoWinOdds { get => ReadEngine(e => e.CasinoWinOdds); set => WriteEngine(e => e.CasinoWinOdds = Math.Clamp(value, 0, 100)); }
     public double CasinoMinBet { get => ReadEngine(e => e.CasinoMinBet); set => WriteEngine(e => e.CasinoMinBet = value); }
 
+    /// <summary>Informational only: never enforced by the simulation — it drives the
+    /// "casino best on grid" readout so the real-table ceiling stays visible.</summary>
+    public double CasinoMaxBet { get => ReadEngine(e => e.CasinoMaxBet); set => WriteEngine(e => e.CasinoMaxBet = value); }
+
+    // ---- Real-world presets (Settings card dropdown) ----
+
+    public CasinoPreset[] Presets => CasinoPresets.All;
+
+    private int _presetIndex = -1;
+    public int PresetIndex
+    {
+        get => _presetIndex;
+        set
+        {
+            if (!Set(ref _presetIndex, value)) return;
+            if (value >= 0 && value < CasinoPresets.All.Length)
+                ApplyPreset(CasinoPresets.All[value]);
+        }
+    }
+
+    /// <summary>
+    /// Fill the casino + player config with the preset's real-table values, then restart
+    /// the sweep — the existing surface/leaderboard are meaningless under different odds.
+    /// Assignments go through the public setters so origins re-seat and the UI refreshes.
+    /// </summary>
+    private void ApplyPreset(CasinoPreset p)
+    {
+        CasinoWinOdds = p.WinOddsPct;
+        CasinoPayoutRate = p.PayoutRate;
+        CasinoMinBet = p.MinBet;
+        CasinoMaxBet = p.TableMaxBet;
+        PlayerStartBank = p.StartBank;          // also re-seats SweepBankOrigin
+        PlayerMaxBank = p.StartBank;
+        PlayerStartBankIncrement = p.BankIncrement;
+        Restart();
+    }
+
     // User edits to start bank / bet multi also move the canonical sweep-grid origin;
     // the sweep's own advancement never does.
     public double PlayerStartBank { get => ReadEngine(e => e.PlayerStartBank); set => WriteEngine(e => { e.PlayerStartBank = value; e.SweepBankOrigin = value; }); }
@@ -738,11 +783,6 @@ public class MainViewModel : ViewModelBase, IDisposable
 
     // ---- Read-only stats (set by Snapshot) ----
 
-    private int _savedDatasetSize; public int SavedDatasetSize { get => _savedDatasetSize; private set => Set(ref _savedDatasetSize, value); }
-    private string _savedPositiveRateText = ""; public string SavedPositiveRateText { get => _savedPositiveRateText; private set => Set(ref _savedPositiveRateText, value); }
-    private string _savedAvgRollsText = ""; public string SavedAvgRollsText { get => _savedAvgRollsText; private set => Set(ref _savedAvgRollsText, value); }
-    private string _savedAvgNetProfitText = ""; public string SavedAvgNetProfitText { get => _savedAvgNetProfitText; private set => Set(ref _savedAvgNetProfitText, value); }
-    private string _savedAvgNetProfitPctText = ""; public string SavedAvgNetProfitPctText { get => _savedAvgNetProfitPctText; private set => Set(ref _savedAvgNetProfitPctText, value); }
     private string _ciReadoutText = "collecting…"; public string CiReadoutText { get => _ciReadoutText; private set => Set(ref _ciReadoutText, value); }
 
     private string _rollsPerSecondText = "warming up…"; public string RollsPerSecondText { get => _rollsPerSecondText; private set => Set(ref _rollsPerSecondText, value); }

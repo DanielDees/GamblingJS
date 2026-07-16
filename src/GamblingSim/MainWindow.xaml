@@ -17,6 +17,21 @@
                     <DockPanel Style="{StaticResource CardRow}"><TextBlock Style="{StaticResource Info}" ToolTip="Bankroll each episode starts with. Also the origin of the heatmap's WIDTH axis (start bank); the sweep steps it by Start Bank Increment per column."/><TextBlock Text="Start Bank"/><TextBox Text="{Binding PlayerStartBank, StringFormat=F2}"/></DockPanel>
                     <DockPanel Style="{StaticResource CardRow}"><TextBlock Style="{StaticResource Info}" ToolTip="Winnings above this are skimmed into Take Home. The sweep keeps it locked to Start Bank."/><TextBlock Text="Max Bank"/><TextBox Text="{Binding PlayerMaxBank, StringFormat=F2}"/></DockPanel>
                     <DockPanel Style="{StaticResource CardRow}"><TextBlock Style="{StaticResource Info}" ToolTip="Bet multiplier applied after each loss (the Martingale factor). Also the origin of the heatmap's LENGTH axis (rows); the sweep steps it by Bet Multi Increment per row."/><TextBlock Text="Bet Multi"/><TextBox Text="{Binding PlayerBetMulti, StringFormat=F2}"/></DockPanel>
+                    <DockPanel Style="{StaticResource CardRow}">
+                        <TextBlock Style="{StaticResource Info}" ToolTip="Fill the casino and bank settings with a real-world table's values and restart the sweep. The table max bet is informational only — the simulation stays uncapped."/>
+                        <TextBlock Text="Presets"/>
+                        <ComboBox ItemsSource="{Binding Presets}" DisplayMemberPath="Name"
+                                  SelectedIndex="{Binding PresetIndex}" FontSize="11">
+                            <ComboBox.ItemContainerStyle>
+                                <Style TargetType="ComboBoxItem" BasedOn="{StaticResource {x:Type ComboBoxItem}}">
+                                    <Setter Property="ToolTip" Value="{Binding Blurb}"/>
+                                </Style>
+                            </ComboBox.ItemContainerStyle>
+                        </ComboBox>
+                    </DockPanel>
+                    <TextBlock Text="{Binding CasinoBestText}" Foreground="{StaticResource TextDim}"
+                               TextWrapping="Wrap" Margin="0,2,0,2" FontSize="11"
+                               ToolTip="The model's best cell on the current grid if the table's max bet were enforced. Informational only — the simulation itself has no bet cap."/>
                     <DockPanel Style="{StaticResource CardRow}"><TextBlock Style="{StaticResource Info}" ToolTip="Show the 3D heatmap."/><TextBlock Text="Plot Enabled"/><CheckBox IsChecked="{Binding PlotEnabled}"/></DockPanel>
                     <DockPanel Style="{StaticResource CardRow}"><TextBlock Style="{StaticResource Info}" ToolTip="End the episode when the next raised bet no longer fits in the bank, instead of betting whatever remains."/><TextBlock Text="Roll Only Safe Bets"/><CheckBox IsChecked="{Binding RollOnlySafe}"/></DockPanel>
                     <Button Content="Restart" Command="{Binding RestartCommand}" Margin="0,8,0,2"
@@ -33,6 +48,7 @@
                     <TextBlock Style="{StaticResource CardTitle}" Text="Casino" Foreground="{StaticResource AccentWarning}"/>
                     <DockPanel Style="{StaticResource CardRow}"><TextBlock Style="{StaticResource Info}" ToolTip="Winnings multiplier on top of the returned bet: a win pays bet + bet × this."/><TextBlock Text="Payout"/><TextBox Text="{Binding CasinoPayoutRate, StringFormat=F2}"/></DockPanel>
                     <DockPanel Style="{StaticResource CardRow}"><TextBlock Style="{StaticResource Info}" ToolTip="Smallest bet the casino accepts; the bet resets to this after every win."/><TextBlock Text="Min Bet"/><TextBox Text="{Binding CasinoMinBet, StringFormat=F2}"/></DockPanel>
+                    <DockPanel Style="{StaticResource CardRow}"><TextBlock Style="{StaticResource Info}" ToolTip="The table's maximum bet. NOT enforced in simulation — it only drives the Settings card's 'casino best on grid' readout, so you can sweep uncapped while seeing where a real table would stop the ladder."/><TextBlock Text="Max Bet"/><TextBox Text="{Binding CasinoMaxBet, StringFormat=F0}"/></DockPanel>
                     <DockPanel Style="{StaticResource CardRow}"><TextBlock Style="{StaticResource Info}" ToolTip="Chance (%) that any single roll wins."/><TextBlock Text="Win %"/><TextBox Text="{Binding CasinoWinOdds, StringFormat=F1}"/></DockPanel>
                 </StackPanel>
             </Border>
@@ -114,16 +130,10 @@
             </Border>
         </DataTemplate>
 
-        <DataTemplate x:Key="SaveDataCard">
+        <DataTemplate x:Key="HeatmapCard">
             <Border Style="{StaticResource Card}">
                 <StackPanel>
-                    <TextBlock Style="{StaticResource CardTitle}" Text="SaveData" Foreground="{StaticResource AccentPrimary}"/>
-                    <DockPanel Style="{StaticResource CardRow}"><TextBlock Text="Dataset Size"/><TextBlock Text="{Binding SavedDatasetSize}" HorizontalAlignment="Right"/></DockPanel>
-                    <DockPanel Style="{StaticResource CardRow}"><TextBlock Text="Net Profit Rate"/><TextBlock Text="{Binding SavedPositiveRateText}" HorizontalAlignment="Right"/></DockPanel>
-                    <DockPanel Style="{StaticResource CardRow}"><TextBlock Text="Average Rolls"/><TextBlock Text="{Binding SavedAvgRollsText}" HorizontalAlignment="Right"/></DockPanel>
-                    <DockPanel Style="{StaticResource CardRow}"><TextBlock Text="Avg Net Profit"/><TextBlock Text="{Binding SavedAvgNetProfitText}" HorizontalAlignment="Right"/></DockPanel>
-                    <DockPanel Style="{StaticResource CardRow}"><TextBlock Text="Avg Net Profit %"/><TextBlock Text="{Binding SavedAvgNetProfitPctText}" HorizontalAlignment="Right"/></DockPanel>
-                    <Separator Margin="0,6" Background="{StaticResource CardBorder}"/>
+                    <TextBlock Style="{StaticResource CardTitle}" Text="Heatmap" Foreground="{StaticResource AccentPrimary}"/>
                     <DockPanel Style="{StaticResource CardRow}"><TextBlock Style="{StaticResource Info}" ToolTip="LENGTH axis step: how much the bet multiplier grows from one heatmap row to the next."/><TextBlock Text="Bet Multi Increment"/><TextBox Text="{Binding PlayerBetMultiIncrement, StringFormat=F3}"/></DockPanel>
                     <DockPanel Style="{StaticResource CardRow}"><TextBlock Style="{StaticResource Info}" ToolTip="WIDTH axis step: how much the start bank grows from one heatmap column to the next."/><TextBlock Text="Start Bank Increment"/><TextBox Text="{Binding PlayerStartBankIncrement, StringFormat=F0}"/></DockPanel>
                     <DockPanel Style="{StaticResource CardRow}"><TextBlock Style="{StaticResource Info}" ToolTip="Heatmap WIDTH: how many start-bank columns are computed per row before the sweep moves to the next bet-multi row. Raise it to see longer start-bank trends per multiplier."/><TextBlock Text="Heatmap Width"/><TextBox Text="{Binding PlotStartBankDataSetSize}"/></DockPanel>
@@ -174,7 +184,7 @@
                     <WrapPanel HorizontalAlignment="Center">
                         <ContentControl ContentTemplate="{StaticResource SettingsCard}" Content="{Binding}"/>
                         <ContentControl ContentTemplate="{StaticResource CasinoCard}" Content="{Binding}"/>
-                        <ContentControl ContentTemplate="{StaticResource SaveDataCard}" Content="{Binding}"/>
+                        <ContentControl ContentTemplate="{StaticResource HeatmapCard}" Content="{Binding}"/>
                         <ContentControl ContentTemplate="{StaticResource TurboCard}" Content="{Binding}"/>
                         <ContentControl ContentTemplate="{StaticResource ModelCard}" Content="{Binding}"/>
                         <ContentControl ContentTemplate="{StaticResource LeaderboardCard}" Content="{Binding}"/>
@@ -183,7 +193,7 @@
             </TabItem>
             <TabItem Header="Settings"><ContentControl ContentTemplate="{StaticResource SettingsCard}" Content="{Binding}" HorizontalAlignment="Center"/></TabItem>
             <TabItem Header="Casino"><ContentControl ContentTemplate="{StaticResource CasinoCard}" Content="{Binding}" HorizontalAlignment="Center"/></TabItem>
-            <TabItem Header="SaveData"><ContentControl ContentTemplate="{StaticResource SaveDataCard}" Content="{Binding}" HorizontalAlignment="Center"/></TabItem>
+            <TabItem Header="Heatmap"><ContentControl ContentTemplate="{StaticResource HeatmapCard}" Content="{Binding}" HorizontalAlignment="Center"/></TabItem>
             <TabItem Header="Turbo"><ContentControl ContentTemplate="{StaticResource TurboCard}" Content="{Binding}" HorizontalAlignment="Center"/></TabItem>
             <TabItem Header="Model"><ContentControl ContentTemplate="{StaticResource ModelCard}" Content="{Binding}" HorizontalAlignment="Center"/></TabItem>
             <TabItem Header="Leaderboard"><ContentControl ContentTemplate="{StaticResource LeaderboardCard}" Content="{Binding}" HorizontalAlignment="Center"/></TabItem>
@@ -241,9 +251,6 @@
             <DockPanel>
                 <TextBlock Text="{Binding RollsPerSecondText}" Foreground="{StaticResource AccentSuccess}" FontWeight="Bold"/>
                 <TextBlock Text="{Binding SweepText}" Foreground="{StaticResource TextDim}" Margin="24,0,0,0"/>
-                <TextBlock HorizontalAlignment="Right" Foreground="{StaticResource TextDim}">
-                    <Run Text="Dataset: "/><Run Text="{Binding SavedDatasetSize, Mode=OneWay}"/>
-                </TextBlock>
             </DockPanel>
         </Border>
     </Grid>

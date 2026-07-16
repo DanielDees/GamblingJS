@@ -33,7 +33,7 @@ public static class AnalyticModel
     private const int MaxLadderDepth = 2048;
 
     public static ModelResult Evaluate(double multi, double startBank, double minBet,
-        double winOddsPct, double payoutRate)
+        double winOddsPct, double payoutRate, double maxBet = double.PositiveInfinity)
     {
         double p = winOddsPct / 100.0;
         double lossOdds = 1 - p;
@@ -49,7 +49,10 @@ public static class AnalyticModel
         double streakOdds = 1;   // (1-p)^(i-1)
         int k = 0;
 
-        while (bet * multi < bank)
+        // The table-max condition models a real casino refusing the next raise — the
+        // episode ends there just like the bank-based RollOnlySafe stop. Uncapped
+        // callers (the whole simulated/analytic surface) pass +∞ and are unaffected.
+        while (bet * multi < bank && bet * multi <= maxBet)
         {
             bet = Math.Max(minBet, bet * multi);
             if (bet > bank) { bet = bank; exact = false; }   // clamp binds only when multi < 1; renewal breaks
@@ -78,7 +81,8 @@ public static class AnalyticModel
 
     /// <summary>The full surface on the canonical grid; instant at any size.</summary>
     public static double[][] Surface(int rows, int cols, double multi0, double multiInc,
-        double bank0, double bankInc, double minBet, double winOddsPct, double payoutRate)
+        double bank0, double bankInc, double minBet, double winOddsPct, double payoutRate,
+        double maxBet = double.PositiveInfinity)
     {
         var z = new double[rows][];
         Parallel.For(0, rows, r =>
@@ -86,7 +90,7 @@ public static class AnalyticModel
             var row = new double[cols];
             double multi = multi0 + r * multiInc;
             for (int c = 0; c < cols; c++)
-                row[c] = Evaluate(multi, bank0 + c * bankInc, minBet, winOddsPct, payoutRate).NetPct;
+                row[c] = Evaluate(multi, bank0 + c * bankInc, minBet, winOddsPct, payoutRate, maxBet).NetPct;
             z[r] = row;
         });
         return z;
@@ -95,7 +99,8 @@ public static class AnalyticModel
     /// <summary>Best cell on a grid, straight from the formula (no simulation).</summary>
     public static (double Multi, double Bank, double NetPct) Optimum(int rows, int cols,
         double multi0, double multiInc, double bank0, double bankInc,
-        double minBet, double winOddsPct, double payoutRate)
+        double minBet, double winOddsPct, double payoutRate,
+        double maxBet = double.PositiveInfinity)
     {
         var rowBest = new (double Multi, double Bank, double Net)[Math.Max(rows, 1)];
         Parallel.For(0, rows, r =>
@@ -105,7 +110,7 @@ public static class AnalyticModel
             for (int c = 0; c < cols; c++)
             {
                 double bank = bank0 + c * bankInc;
-                var m = Evaluate(multi, bank, minBet, winOddsPct, payoutRate);
+                var m = Evaluate(multi, bank, minBet, winOddsPct, payoutRate, maxBet);
                 if (m.LadderDepth > 0 && m.NetPct > best.Net)
                     best = (multi, bank, m.NetPct);
             }
