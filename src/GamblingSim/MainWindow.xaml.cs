@@ -27,8 +27,6 @@ public partial class MainWindow : Window
         InitializeComponent();
         DataContext = _vm;
 
-        InitChartStyle();
-        _vm.ChartSnapshot += UpdateChart;
         _vm.PlotSnapshot += UpdateSurface;
         _vm.PropertyChanged += OnVmPropertyChanged;
         UpdateVizLayout();
@@ -38,26 +36,17 @@ public partial class MainWindow : Window
 
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(MainViewModel.ChartEnabled) or nameof(MainViewModel.PlotEnabled))
+        if (e.PropertyName is nameof(MainViewModel.PlotEnabled))
             UpdateVizLayout();
     }
 
-    /// <summary>
-    /// Give freed-up space to whatever is still visible: one enabled panel gets the
-    /// full width; with both disabled the whole visualization row collapses and the
-    /// text/tab section takes the window.
-    /// </summary>
+    /// <summary>With the heatmap hidden, the visualization row collapses and the tabs fill the window.</summary>
     private void UpdateVizLayout()
     {
-        bool chart = _vm.ChartEnabled;
         bool plot = _vm.PlotEnabled;
-        bool any = chart || plot;
 
-        ChartCol.Width = chart ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
-        PlotCol.Width = plot ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
-
-        VizSplitter.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
-        if (any)
+        VizSplitter.Visibility = plot ? Visibility.Visible : Visibility.Collapsed;
+        if (plot)
         {
             // Restore the split (the splitter may have left absolute heights behind).
             TabsRow.Height = new GridLength(520);
@@ -96,76 +85,8 @@ public partial class MainWindow : Window
 
     private void Viewport_MouseLeave(object sender, MouseEventArgs e) => HoverLabel.Text = "";
 
-    // ---- 2D history chart (Chart.js line chart equivalent) ----
-
-    private void InitChartStyle()
-    {
-        var plt = Chart2D.Plot;
-        plt.FigureBackground.Color = ScottPlot.Color.FromHex("#25252E");
-        plt.DataBackground.Color = ScottPlot.Color.FromHex("#1B1B21");
-        plt.Axes.Color(ScottPlot.Color.FromHex("#9A9AA8"));
-        plt.Grid.MajorLineColor = ScottPlot.Color.FromHex("#33333F");
-        plt.Legend.BackgroundColor = ScottPlot.Color.FromHex("#25252E");
-        plt.Legend.FontColor = ScottPlot.Color.FromHex("#E4E4EC");
-        plt.Legend.OutlineColor = ScottPlot.Color.FromHex("#34343F");
-        plt.ShowLegend(ScottPlot.Alignment.UpperLeft);
-    }
-
-    private void UpdateChart(RollPoint[] points)
-    {
-        var plt = Chart2D.Plot;
-        plt.Clear();
-
-        if (points.Length > 0)
-        {
-            double[] xs = Enumerable.Range(0, points.Length).Select(i => (double)i).ToArray();
-
-            var bank = plt.Add.Scatter(xs, points.Select(p => p.Bank).ToArray());
-            bank.LegendText = "Bank";
-            bank.Color = ScottPlot.Color.FromHex("#E4E4EC");
-            bank.LineWidth = 2;
-            bank.MarkerSize = 0;
-
-            var takeHome = plt.Add.Scatter(xs, points.Select(p => p.TakeHome).ToArray());
-            takeHome.LegendText = "Take Home";
-            takeHome.Color = ScottPlot.Color.FromHex("#5588BB");
-            takeHome.LineWidth = 2;
-            takeHome.MarkerSize = 0;
-
-            var netProfit = plt.Add.Scatter(xs, points.Select(p => p.NetProfit).ToArray());
-            netProfit.LegendText = "Net Profit";
-            netProfit.Color = ScottPlot.Color.FromHex("#BBBB33");
-            netProfit.LineWidth = 2;
-            netProfit.MarkerSize = 0;
-
-            // Win/loss markers on the bank line, green/red like the web chart's points
-            AddMarkers(plt, points, wins: true, "#44BB55");
-            AddMarkers(plt, points, wins: false, "#BB2222");
-
-            plt.Axes.AutoScale();
-        }
-
-        Chart2D.Refresh();
-    }
-
-    private static void AddMarkers(ScottPlot.Plot plt, RollPoint[] points, bool wins, string hex)
-    {
-        var xs = new List<double>();
-        var ys = new List<double>();
-        for (int i = 0; i < points.Length; i++)
-        {
-            if (points[i].IsWin != wins) continue;
-            xs.Add(i);
-            ys.Add(points[i].Bank);
-        }
-        if (xs.Count == 0) return;
-
-        var markers = plt.Add.Markers(xs.ToArray(), ys.ToArray());
-        markers.Color = ScottPlot.Color.FromHex(hex);
-        markers.MarkerSize = 7;
-    }
-
     // ---- 3D surface (Plotly surface plot equivalent) ----
+    // (The 2D chart and its ScottPlot rendering live in ReportWindow now.)
 
     private void UpdateSurface(double[][] z, PlotGrid grid)
     {

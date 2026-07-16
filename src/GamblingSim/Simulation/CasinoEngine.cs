@@ -25,6 +25,13 @@ public class CasinoEngine
     public bool PlotEnabled = true;
     public bool RollOnlySafe = true;
 
+    /// <summary>
+    /// True for the main data-generation engine: completed cells are recorded into the
+    /// Z matrix and the sweep advances. False for a report engine replaying one fixed
+    /// strategy — episode stats just accumulate (and converge) forever.
+    /// </summary>
+    public bool SweepEnabled = true;
+
     public double CasinoPayoutRate = 1;
     public double CasinoWinOdds = 48.6;
     public double CasinoMinBet = 1;
@@ -239,7 +246,7 @@ public class CasinoEngine
             if (net >= 0) CellPositiveCount++;
             SoftReset();
 
-            if (CellComplete())
+            if (SweepEnabled && CellComplete())
             {
                 SaveDataPoint();
                 HardReset();

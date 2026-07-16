@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -14,8 +15,8 @@ namespace GamblingSim.ViewModels;
 /// <summary>Axis definition of a Z matrix: cell (row, col) = (Multi0 + row*MultiInc, Bank0 + col*BankInc).</summary>
 public readonly record struct PlotGrid(double Multi0, double MultiInc, double Bank0, double BankInc);
 
-/// <summary>One preformatted leaderboard line.</summary>
-public record LeaderboardRow(string Rank, string BetMulti, string StartBank, string Casino, string NetPct, string Ci);
+/// <summary>One preformatted leaderboard line (carrying its raw result for report generation).</summary>
+public record LeaderboardRow(string Rank, string BetMulti, string StartBank, string Casino, string NetPct, string Ci, CellResult Result);
 
 /// <summary>
 /// Owns the engine, runs the simulation loop on a background thread, and snapshots
@@ -51,9 +52,6 @@ public class MainViewModel : ViewModelBase, IDisposable
     private int _lastLeaderboardVersion = -1;
 
     public System.Collections.ObjectModel.ObservableCollection<LeaderboardRow> LeaderboardEntries { get; } = new();
-
-    /// <summary>Raised on the UI thread with the latest chart points (or empty when chart is off).</summary>
-    public event Action<RollPoint[]>? ChartSnapshot;
 
     /// <summary>Raised on the UI thread when the Z matrix changed (new sweep cell, turbo progress, or CSV import).</summary>
     public event Action<double[][], PlotGrid>? PlotSnapshot;
@@ -98,6 +96,8 @@ public class MainViewModel : ViewModelBase, IDisposable
     public ICommand ImportCsvCommand { get; }
     public ICommand ErrorUpCommand { get; }
     public ICommand ErrorDownCommand { get; }
+    public ICommand GenerateReportCommand { get; }
+    public ICommand ReportAllCommand { get; }
     public ICommand TurboCommand { get; }
 
     public MainViewModel()
@@ -107,6 +107,8 @@ public class MainViewModel : ViewModelBase, IDisposable
         ImportCsvCommand = new RelayCommand(ImportCsv);
         ErrorUpCommand = new RelayCommand(() => TargetErrorPct += 0.05);
         ErrorDownCommand = new RelayCommand(() => TargetErrorPct -= 0.05);
+        GenerateReportCommand = new RelayCommandP(GenerateReport);
+        ReportAllCommand = new RelayCommand(() => GenerateReport(null));
         TurboCommand = new RelayCommand(ToggleTurbo);
 
         _snapshotTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(33) };
@@ -133,21 +135,6 @@ public class MainViewModel : ViewModelBase, IDisposable
                 continue;
             }
 
-            // Watch mode: with the chart on, full speed is meaningless (the chart clears
-            // every episode) and the per-roll chart bookkeeping allocates inside the lock
-            // hard enough to stall the UI in GC. Drop to a human-watchable pace instead.
-            bool watch;
-            lock (_engine.Sync) watch = _engine.ChartEnabled;
-            if (watch)
-            {
-                lock (_engine.Sync)
-                {
-                    for (int i = 0; i < 8; i++) _engine.PlayRound();
-                }
-                try { Task.Delay(33, ct).Wait(ct); } catch (OperationCanceledException) { break; }
-                continue;
-            }
-
             sw.Restart();
             lock (_engine.Sync)
             {
@@ -165,7 +152,6 @@ public class MainViewModel : ViewModelBase, IDisposable
 
     private void Snapshot()
     {
-        RollPoint[]? chartPoints = null;
         double[][]? plotZ = null;
         CellResult[]? newResults = null;
         PlotGrid grid = default;
@@ -184,21 +170,6 @@ public class MainViewModel : ViewModelBase, IDisposable
             CiReadoutText = _engine.CellEpisodes < 2
                 ? "collecting…"
                 : $"±{ciHw:F2}% @ {_engine.CellEpisodes:N0} eps";
-            Wins = _engine.Wins;
-            TotalRolls = _engine.TotalRolls;
-            WinRateText = _engine.WinRate.ToString("F2") + "%";
-            AvgProfitText = _engine.AvgProfit;
-            HighestBetText = _engine.PlayerHighestBet.ToString("F2");
-            HighestPayoutText = _engine.PlayerHighestPayout.ToString("F2");
-
-            BankText = _engine.PlayerBank.ToString("F2");
-            TakeHomeText = _engine.PlayerTakeHome.ToString("F2");
-            SafeBetsText = _engine.SafeBetCount.ToString();
-            BustOddsText = _engine.SafeBetOdds;
-            BetText = _engine.PlayerCurrentBet.ToString("F2") + " (Payout: " + _engine.Payout.ToString("F2") + ")";
-            ProfitRatioText = _engine.BetProfitabilityRatio.ToString("F3");
-            InvestmentText = _engine.PlayerInvestment.ToString("F2");
-
             SavedDatasetSize = _engine.SavedDatasetSize;
             SavedPositiveRateText = _engine.SavedDataPositiveRate.ToString("F2");
             SavedAvgRollsText = _engine.SavedAverageRolls.ToString("F2");
@@ -213,8 +184,6 @@ public class MainViewModel : ViewModelBase, IDisposable
             Raise(nameof(PlayerStartBank));
             Raise(nameof(PlayerMaxBank));
             Raise(nameof(PlayerBetMulti));
-
-            if (ChartEnabled) chartPoints = _engine.ChartPoints.ToArray();
 
             if (_engine.PlotDirty)
             {
@@ -235,7 +204,6 @@ public class MainViewModel : ViewModelBase, IDisposable
             }
         });
 
-        if (chartPoints != null) ChartSnapshot?.Invoke(chartPoints);
         if (plotZ != null && PlotEnabled) PushPlot(plotZ, grid);
 
         if (newResults != null)
@@ -275,7 +243,8 @@ public class MainViewModel : ViewModelBase, IDisposable
                 r.StartBank.ToString("F0"),
                 $"{r.WinOdds:F1}% / {r.PayoutRate:F1}x",
                 $"{r.NetPct:+0.00;-0.00}%",
-                double.IsFinite(r.CiHalfWidth) ? $"±{r.CiHalfWidth:F2}" : "±?");
+                double.IsFinite(r.CiHalfWidth) ? $"±{r.CiHalfWidth:F2}" : "±?",
+                r);
 
             if (i < LeaderboardEntries.Count)
             {
@@ -392,8 +361,24 @@ public class MainViewModel : ViewModelBase, IDisposable
         });
         _leaderboard.Clear();
         RefreshLeaderboard();
-        ChartSnapshot?.Invoke(Array.Empty<RollPoint>());
         PlotSnapshot?.Invoke(Array.Empty<double[]>(), grid);
+    }
+
+    /// <summary>
+    /// Export strategies to a report config JSON (one row, or the whole board when the
+    /// parameter is null) and open an independent report window replaying them.
+    /// </summary>
+    private void GenerateReport(object? param)
+    {
+        var results = param is LeaderboardRow row
+            ? new List<CellResult> { row.Result }
+            : _leaderboard.Top();
+        if (results.Count == 0) return;
+
+        double minBet = ReadEngine(e => e.CasinoMinBet);
+        var config = ReportIo.FromResults(results, minBet);
+        string path = ReportIo.Save(config);
+        new ReportWindow(config, path).Show();
     }
 
     private void ExportCsv()
@@ -446,8 +431,6 @@ public class MainViewModel : ViewModelBase, IDisposable
     private void WriteEngine(Action<CasinoEngine> set, [System.Runtime.CompilerServices.CallerMemberName] string? name = null)
     { EngineLocked(() => set(_engine)); Raise(name); }
 
-    public int History { get => ReadEngine(e => e.History); set => WriteEngine(e => e.History = Math.Clamp(value, 0, 1000)); }
-    public bool ChartEnabled { get => ReadEngine(e => e.ChartEnabled); set => WriteEngine(e => e.ChartEnabled = value); }
     public bool PlotEnabled { get => ReadEngine(e => e.PlotEnabled); set => WriteEngine(e => e.PlotEnabled = value); }
 
     public bool RollOnlySafe { get => ReadEngine(e => e.RollOnlySafe); set => WriteEngine(e => e.RollOnlySafe = value); }
@@ -457,9 +440,6 @@ public class MainViewModel : ViewModelBase, IDisposable
         get => ReadEngine(e => e.TargetErrorPct);
         set => WriteEngine(e => e.TargetErrorPct = Math.Clamp(Math.Round(value, 2), 0.05, 5.0));
     }
-
-    private bool _showLegacy;
-    public bool ShowLegacy { get => _showLegacy; set => Set(ref _showLegacy, value); }
 
     private int _plotHistoryRows;
     /// <summary>Rows of the surface to display; 0 = auto (match the width, stay square).</summary>
@@ -491,21 +471,6 @@ public class MainViewModel : ViewModelBase, IDisposable
     public int PlotStartBankDataSetSize { get => ReadEngine(e => e.PlotStartBankDataSetSize); set => WriteEngine(e => e.PlotStartBankDataSetSize = Math.Max(2, value)); }
 
     // ---- Read-only stats (set by Snapshot) ----
-
-    private int _wins; public int Wins { get => _wins; private set => Set(ref _wins, value); }
-    private int _totalRolls; public int TotalRolls { get => _totalRolls; private set => Set(ref _totalRolls, value); }
-    private string _winRateText = "0.00%"; public string WinRateText { get => _winRateText; private set => Set(ref _winRateText, value); }
-    private string _avgProfitText = ""; public string AvgProfitText { get => _avgProfitText; private set => Set(ref _avgProfitText, value); }
-    private string _highestBetText = ""; public string HighestBetText { get => _highestBetText; private set => Set(ref _highestBetText, value); }
-    private string _highestPayoutText = ""; public string HighestPayoutText { get => _highestPayoutText; private set => Set(ref _highestPayoutText, value); }
-
-    private string _bankText = ""; public string BankText { get => _bankText; private set => Set(ref _bankText, value); }
-    private string _takeHomeText = ""; public string TakeHomeText { get => _takeHomeText; private set => Set(ref _takeHomeText, value); }
-    private string _safeBetsText = ""; public string SafeBetsText { get => _safeBetsText; private set => Set(ref _safeBetsText, value); }
-    private string _bustOddsText = ""; public string BustOddsText { get => _bustOddsText; private set => Set(ref _bustOddsText, value); }
-    private string _betText = ""; public string BetText { get => _betText; private set => Set(ref _betText, value); }
-    private string _profitRatioText = ""; public string ProfitRatioText { get => _profitRatioText; private set => Set(ref _profitRatioText, value); }
-    private string _investmentText = ""; public string InvestmentText { get => _investmentText; private set => Set(ref _investmentText, value); }
 
     private int _savedDatasetSize; public int SavedDatasetSize { get => _savedDatasetSize; private set => Set(ref _savedDatasetSize, value); }
     private string _savedPositiveRateText = ""; public string SavedPositiveRateText { get => _savedPositiveRateText; private set => Set(ref _savedPositiveRateText, value); }

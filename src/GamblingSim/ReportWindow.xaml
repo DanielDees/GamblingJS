@@ -1,0 +1,109 @@
+<Window x:Class="GamblingSim.ReportWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:sp="clr-namespace:ScottPlot.WPF;assembly=ScottPlot.WPF"
+        Title="Strategy Report — GamblingSim"
+        Height="760" Width="1250"
+        Background="{StaticResource WindowBg}"
+        WindowStartupLocation="CenterOwner">
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!-- Top bar: config source, import, pace -->
+        <Border Grid.Row="0" Background="{StaticResource PanelBg}" Padding="12,8">
+            <DockPanel LastChildFill="True">
+                <Button DockPanel.Dock="Left" Content="Import JSON" Command="{Binding ImportCommand}"
+                        ToolTip="Load a previously generated report config."/>
+                <TextBlock DockPanel.Dock="Right" VerticalAlignment="Center" Margin="16,0,0,0">
+                    <Run Text="History " Foreground="{StaticResource TextDim}"/>
+                </TextBlock>
+                <TextBox DockPanel.Dock="Right" Text="{Binding History}" Width="60"
+                         ToolTip="Number of recent rolls the chart keeps on screen."/>
+                <TextBlock DockPanel.Dock="Right" Text="{Binding RollsPerSecond, StringFormat={}{0:F0} rolls/s}"
+                           VerticalAlignment="Center" Margin="10,0" MinWidth="90"/>
+                <Slider DockPanel.Dock="Right" Width="220" Minimum="10" Maximum="5000"
+                        Value="{Binding RollsPerSecond}" VerticalAlignment="Center"
+                        ToolTip="Replay speed of this report's simulation."/>
+                <TextBlock Text="{Binding ConfigPathText}" Foreground="{StaticResource TextDim}"
+                           VerticalAlignment="Center" Margin="14,0" TextTrimming="CharacterEllipsis"/>
+            </DockPanel>
+        </Border>
+
+        <Grid Grid.Row="1" Margin="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="330"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- Strategy list -->
+            <Border Grid.Column="0" Style="{StaticResource Card}" Width="Auto" VerticalAlignment="Stretch">
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Top" Style="{StaticResource CardTitle}" Text="Strategies" Foreground="#FFD34A"/>
+                    <ListBox ItemsSource="{Binding Strategies}" SelectedItem="{Binding SelectedStrategy}"
+                             Background="Transparent" BorderThickness="0" Foreground="{StaticResource TextMain}"
+                             FontFamily="Consolas">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding Label}" Padding="2,3" TextWrapping="Wrap"/>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </Border>
+
+            <!-- Stats + chart -->
+            <Grid Grid.Column="1">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+
+                <WrapPanel Grid.Row="0">
+                    <Border Style="{StaticResource Card}" Width="280">
+                        <StackPanel>
+                            <TextBlock Style="{StaticResource CardTitle}" Text="General" Foreground="{StaticResource AccentInfo}"/>
+                            <DockPanel Style="{StaticResource CardRow}"><TextBlock Text="Wins"/><TextBlock Text="{Binding Wins}" HorizontalAlignment="Right"/></DockPanel>
+                            <DockPanel Style="{StaticResource CardRow}"><TextBlock Text="Rolls"/><TextBlock Text="{Binding TotalRolls}" HorizontalAlignment="Right"/></DockPanel>
+                            <DockPanel Style="{StaticResource CardRow}"><TextBlock Text="Win Rate"/><TextBlock Text="{Binding WinRateText}" HorizontalAlignment="Right"/></DockPanel>
+                            <DockPanel Style="{StaticResource CardRow}"><TextBlock Text="Avg Profit"/><TextBlock Text="{Binding AvgProfitText}" HorizontalAlignment="Right"/></DockPanel>
+                            <DockPanel Style="{StaticResource CardRow}"><TextBlock Text="Highest Bet"/><TextBlock Text="{Binding HighestBetText}" HorizontalAlignment="Right"/></DockPanel>
+                            <DockPanel Style="{StaticResource CardRow}"><TextBlock Text="Highest Payout"/><TextBlock Text="{Binding HighestPayoutText}" HorizontalAlignment="Right"/></DockPanel>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource Card}" Width="300">
+                        <StackPanel>
+                            <TextBlock Style="{StaticResource CardTitle}" Text="Player" Foreground="{StaticResource AccentSuccess}"/>
+                            <DockPanel Style="{StaticResource CardRow}"><TextBlock Text="Bank"/><TextBlock Text="{Binding BankText}" HorizontalAlignment="Right"/></DockPanel>
+                            <DockPanel Style="{StaticResource CardRow}"><TextBlock Text="Take Home"/><TextBlock Text="{Binding TakeHomeText}" HorizontalAlignment="Right"/></DockPanel>
+                            <DockPanel Style="{StaticResource CardRow}"><TextBlock Text="Safe Bets"/><TextBlock Text="{Binding SafeBetsText}" HorizontalAlignment="Right"/></DockPanel>
+                            <DockPanel Style="{StaticResource CardRow}"><TextBlock Text="Bust Odds"/><TextBlock Text="{Binding BustOddsText}" HorizontalAlignment="Right"/></DockPanel>
+                            <DockPanel Style="{StaticResource CardRow}"><TextBlock Text="Bet"/><TextBlock Text="{Binding BetText}" HorizontalAlignment="Right"/></DockPanel>
+                            <DockPanel Style="{StaticResource CardRow}"><TextBlock Text="Profitability"/><TextBlock Text="{Binding ProfitRatioText}" HorizontalAlignment="Right"/></DockPanel>
+                            <DockPanel Style="{StaticResource CardRow}"><TextBlock Text="Investment"/><TextBlock Text="{Binding InvestmentText}" HorizontalAlignment="Right"/></DockPanel>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource Card}" Width="300">
+                        <StackPanel>
+                            <TextBlock Style="{StaticResource CardTitle}" Text="Convergence" Foreground="{StaticResource AccentPrimary}"/>
+                            <DockPanel Style="{StaticResource CardRow}"><TextBlock Text="Config"/><TextBlock Text="{Binding ExpectedText}" HorizontalAlignment="Right" Margin="8,0,0,0"/></DockPanel>
+                            <DockPanel Style="{StaticResource CardRow}"><TextBlock Text="Session"/><TextBlock Text="{Binding ObservedText}" HorizontalAlignment="Right" Margin="8,0,0,0"/></DockPanel>
+                            <TextBlock Text="The session average should drift toward the measured value as episodes accumulate."
+                                       Foreground="{StaticResource TextDim}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                        </StackPanel>
+                    </Border>
+                </WrapPanel>
+
+                <Border Grid.Row="1" Style="{StaticResource Card}" Width="Auto" VerticalAlignment="Stretch">
+                    <DockPanel>
+                        <TextBlock DockPanel.Dock="Top" Style="{StaticResource CardTitle}" Text="Bank / Take Home / Net Profit"/>
+                        <sp:WpfPlot x:Name="Chart2D"/>
+                    </DockPanel>
+                </Border>
+            </Grid>
+        </Grid>
+    </Grid>
+</Window>

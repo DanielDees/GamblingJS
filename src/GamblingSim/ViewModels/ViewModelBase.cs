@@ -30,3 +30,12 @@ public class RelayCommand : ICommand
     public bool CanExecute(object? parameter) => true;
     public void Execute(object? parameter) => _execute();
 }
+
+public class RelayCommandP : ICommand
+{
+    private readonly Action<object?> _execute;
+    public RelayCommandP(Action<object?> execute) => _execute = execute;
+    public event EventHandler? CanExecuteChanged { add { } remove { } }
+    public bool CanExecute(object? parameter) => true;
+    public void Execute(object? parameter) => _execute(parameter);
+}
