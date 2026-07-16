@@ -204,11 +204,12 @@
                         <TextBlock Style="{StaticResource CardTitle}" Text="Avg Net Profit % — Bet Multi × Start Bank" Margin="0,0,0,4"/>
                         <Button DockPanel.Dock="Right" Content="Reset View" Padding="8,2" FontSize="11"
                                 Click="ResetView_Click"/>
-                        <ComboBox DockPanel.Dock="Right" Width="104" FontSize="11" Margin="0,0,10,0"
+                        <ComboBox DockPanel.Dock="Right" Width="132" FontSize="11" Margin="0,0,10,0"
                                   SelectedIndex="{Binding SurfaceView}"
-                                  ToolTip="Simulated: the measured cells. Analytic: the closed-form model of the same surface — instant at any size, no simulation. Residual: simulated − model; if the model is right this is flat noise around 0.">
+                                  ToolTip="Simulated: the measured cells. Analytic: the closed-form model of the same surface — instant at any size, no simulation (the background sim pauses). Analytic (Fast): the same render with mouse-hover lookups disabled — smoothest for very large grids. Residual: simulated − model; if the model is right this is flat noise around 0.">
                             <ComboBoxItem Content="Simulated"/>
                             <ComboBoxItem Content="Analytic"/>
+                            <ComboBoxItem Content="Analytic (Fast)"/>
                             <ComboBoxItem Content="Residual"/>
                         </ComboBox>
                         <TextBlock x:Name="HoverLabel" DockPanel.Dock="Right" Margin="0,0,14,0"

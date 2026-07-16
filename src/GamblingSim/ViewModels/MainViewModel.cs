@@ -34,6 +34,7 @@ public class MainViewModel : ViewModelBase, IDisposable
 
     private TurboSweep? _turbo;
     private volatile bool _livePaused;
+    private volatile bool _mathViewPause;   // analytic views need no fresh data
     private int _lastTurboCells;
 
     // .NET monitors are not fair: the unthrottled sim loop re-acquires the engine lock
@@ -119,7 +120,7 @@ public class MainViewModel : ViewModelBase, IDisposable
         });
         ModelParams = (minBet, odds, payout);
 
-        if (_surfaceView == 1)
+        if (_surfaceView is 1 or 2)
         {
             // Mesh-size sanity cap: 2500 rows × width is already ~a million triangles.
             int rows = Math.Min(2500, Math.Max(z.Length, _plotHistoryRows > 0 ? _plotHistoryRows : cols));
@@ -131,18 +132,19 @@ public class MainViewModel : ViewModelBase, IDisposable
         }
 
         var rz = new double[z.Length][];
-        for (int r = 0; r < z.Length; r++)
+        Parallel.For(0, z.Length, r =>
         {
-            rz[r] = new double[z[r].Length];
+            var row = new double[z[r].Length];
             double multi = grid.Multi0 + r * grid.MultiInc;
-            for (int c = 0; c < z[r].Length; c++)
+            for (int c = 0; c < row.Length; c++)
             {
                 double v = z[r][c];
-                if (!double.IsFinite(v)) { rz[r][c] = double.NaN; continue; }
+                if (!double.IsFinite(v)) { row[c] = double.NaN; continue; }
                 var m = AnalyticModel.Evaluate(multi, grid.Bank0 + c * grid.BankInc, minBet, odds, payout);
-                rz[r][c] = m.Exact ? v - m.NetPct : double.NaN;
+                row[c] = m.Exact ? v - m.NetPct : double.NaN;
             }
-        }
+            rz[r] = row;
+        });
         return rz;
     }
 
@@ -186,7 +188,8 @@ public class MainViewModel : ViewModelBase, IDisposable
         while (!ct.IsCancellationRequested)
         {
             // While a turbo sweep runs it owns the sweep state; the live table waits.
-            if (_livePaused)
+            // Analytic views pause the sim too — a math render needs no new samples.
+            if (_livePaused || _mathViewPause)
             {
                 try { Task.Delay(100, ct).Wait(ct); } catch (OperationCanceledException) { break; }
                 continue;
@@ -256,7 +259,9 @@ public class MainViewModel : ViewModelBase, IDisposable
             if (secs >= 1)
             {
                 double rate = (_engine.LifetimeRolls - _lastLifetimeRolls) / secs;
-                RollsPerSecondText = rate >= 1_000_000 ? (rate / 1_000_000).ToString("F2") + "M rolls/s"
+                RollsPerSecondText = _mathViewPause && _turbo == null
+                                   ? "sim paused — math view"
+                                   : rate >= 1_000_000 ? (rate / 1_000_000).ToString("F2") + "M rolls/s"
                                    : rate >= 1_000 ? (rate / 1_000).ToString("F1") + "K rolls/s"
                                    : rate.ToString("F0") + " rolls/s";
                 _lastLifetimeRolls = _engine.LifetimeRolls;
@@ -456,14 +461,19 @@ public class MainViewModel : ViewModelBase, IDisposable
     private (int Rows, int Cols, double Multi0, double MultiInc, double Bank0, double BankInc,
         double MinBet, double Odds, double Payout) _lastModelKey;
 
-    /// <summary>0 = Simulated · 1 = Analytic (closed form) · 2 = Residual (sim − model).</summary>
+    /// <summary>0 = Simulated · 1 = Analytic · 2 = Analytic (Fast, no hover) · 3 = Residual (sim − model).</summary>
     private int _surfaceView;
     public int SurfaceView
     {
         get => _surfaceView;
         set
         {
-            if (!Set(ref _surfaceView, Math.Clamp(value, 0, 2))) return;
+            if (!Set(ref _surfaceView, Math.Clamp(value, 0, 3))) return;
+
+            // A math render needs no fresh data — stop burning a core on the live sweep.
+            // (Residual keeps it running: it exists to compare against incoming cells.)
+            _mathViewPause = _surfaceView is 1 or 2;
+
             if (!PlotEnabled) return;
 
             // Re-render the last surface through the new lens; the analytic view needs no data.

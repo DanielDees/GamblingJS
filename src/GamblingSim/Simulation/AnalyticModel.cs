@@ -97,19 +97,25 @@ public static class AnalyticModel
         double multi0, double multiInc, double bank0, double bankInc,
         double minBet, double winOddsPct, double payoutRate)
     {
-        double bestMulti = multi0, bestBank = bank0, bestNet = double.NegativeInfinity;
-        for (int r = 0; r < rows; r++)
+        var rowBest = new (double Multi, double Bank, double Net)[Math.Max(rows, 1)];
+        Parallel.For(0, rows, r =>
         {
             double multi = multi0 + r * multiInc;
+            (double Multi, double Bank, double Net) best = (multi, bank0, double.NegativeInfinity);
             for (int c = 0; c < cols; c++)
             {
                 double bank = bank0 + c * bankInc;
                 var m = Evaluate(multi, bank, minBet, winOddsPct, payoutRate);
-                if (m.LadderDepth > 0 && m.NetPct > bestNet)
-                    (bestMulti, bestBank, bestNet) = (multi, bank, m.NetPct);
+                if (m.LadderDepth > 0 && m.NetPct > best.Net)
+                    best = (multi, bank, m.NetPct);
             }
-        }
-        return (bestMulti, bestBank, bestNet);
+            rowBest[r] = best;
+        });
+
+        var top = (Multi: multi0, Bank: bank0, Net: double.NegativeInfinity);
+        for (int r = 0; r < rows; r++)
+            if (rowBest[r].Net > top.Net) top = rowBest[r];
+        return top;
     }
 
     /// <summary>

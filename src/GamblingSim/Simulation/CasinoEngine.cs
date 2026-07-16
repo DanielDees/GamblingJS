@@ -50,7 +50,7 @@ public class CasinoEngine
     public double SweepMultiOrigin = 2.70;
     public double SweepBankOrigin = 10;
 
-    public int PlotStartBankDataSetSize = 50;
+    public int PlotStartBankDataSetSize = 75;
 
     /// <summary>
     /// Target precision of each plot point: episodes run until the 95% confidence

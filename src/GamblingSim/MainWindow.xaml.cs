@@ -65,6 +65,10 @@ public partial class MainWindow : Window
     /// <summary>Plotly-style hover: name the grid cell under the cursor.</summary>
     private void Viewport_MouseMove(object sender, MouseEventArgs e)
     {
+        // Analytic (Fast): no hover — FindNearestPoint hit-tests the whole mesh per
+        // mouse move, which is the expensive part on very large renders.
+        if (_vm.SurfaceView == 2) { HoverLabel.Text = ""; return; }
+
         if (_lastZ == null) { HoverLabel.Text = ""; return; }
 
         Point3D? hit = Viewport.FindNearestPoint(e.GetPosition(Viewport));
@@ -97,6 +101,8 @@ public partial class MainWindow : Window
                 : $"{cell} · Sim−Model {v:+0.00;-0.00}% · depth {depth}";
         }
     }
+
+    // (SurfaceView indices: 0 Simulated · 1 Analytic · 2 Analytic Fast · 3 Residual.)
 
     private void Viewport_MouseLeave(object sender, MouseEventArgs e) => HoverLabel.Text = "";
 
@@ -135,8 +141,11 @@ public partial class MainWindow : Window
         _meshXMid = xMid; _meshZMid = zMid; _meshYMid = yMid;
         _meshHeightScale = heightScale; _meshZMin = zMin;
 
+        // Flat vertex-index array instead of a Dictionary — the hashing dominated mesh
+        // build time on large (analytic-size) renders.
         var mesh = new MeshGeometry3D();
-        var index = new Dictionary<(int r, int c), int>();
+        var index = new int[rows * maxCols];
+        Array.Fill(index, -1);
 
         for (int r = 0; r < rows; r++)
         {
@@ -144,7 +153,7 @@ public partial class MainWindow : Window
             {
                 if (double.IsNaN(z[r][c])) continue;
                 double t = (z[r][c] - zMin) / zRange;
-                index[(r, c)] = mesh.Positions.Count;
+                index[r * maxCols + c] = mesh.Positions.Count;
                 mesh.Positions.Add(new Point3D(r - xMid, (z[r][c] - zMin) * heightScale - yMid, c - zMid));
                 // Texture V maps normalized value into the vertical gradient brush.
                 mesh.TextureCoordinates.Add(new Point(0.5, 1 - t));
@@ -155,10 +164,11 @@ public partial class MainWindow : Window
         {
             for (int c = 0; c < maxCols - 1; c++)
             {
-                if (!index.TryGetValue((r, c), out int i00)) continue;
-                if (!index.TryGetValue((r, c + 1), out int i01)) continue;
-                if (!index.TryGetValue((r + 1, c), out int i10)) continue;
-                if (!index.TryGetValue((r + 1, c + 1), out int i11)) continue;
+                int i00 = index[r * maxCols + c];
+                int i01 = index[r * maxCols + c + 1];
+                int i10 = index[(r + 1) * maxCols + c];
+                int i11 = index[(r + 1) * maxCols + c + 1];
+                if (i00 < 0 || i01 < 0 || i10 < 0 || i11 < 0) continue;
 
                 mesh.TriangleIndices.Add(i00); mesh.TriangleIndices.Add(i10); mesh.TriangleIndices.Add(i11);
                 mesh.TriangleIndices.Add(i00); mesh.TriangleIndices.Add(i11); mesh.TriangleIndices.Add(i01);
