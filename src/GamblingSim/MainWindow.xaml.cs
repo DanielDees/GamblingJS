@@ -80,7 +80,22 @@ public partial class MainWindow : Window
 
         double multi = _lastGrid.Multi0 + r * _lastGrid.MultiInc;
         double bank = _lastGrid.Bank0 + c * _lastGrid.BankInc;
-        HoverLabel.Text = $"Bet Multi {multi:F2} · Start Bank {bank:F0} · Net {_lastZ[r][c]:+0.00;-0.00}%";
+        string cell = $"Bet Multi {multi:F2} · Start Bank {bank:F0}";
+        double v = _lastZ[r][c];
+
+        if (_vm.SurfaceView == 0)
+        {
+            HoverLabel.Text = $"{cell} · Net {v:+0.00;-0.00}%";
+        }
+        else
+        {
+            // Analytic/Residual: also name the ladder depth K — the wave band this cell sits in.
+            var mp = _vm.ModelParams;
+            int depth = AnalyticModel.Evaluate(multi, bank, mp.MinBet, mp.WinOdds, mp.Payout).LadderDepth;
+            HoverLabel.Text = _vm.SurfaceView == 1
+                ? $"{cell} · Model {v:+0.00;-0.00}% · depth {depth}"
+                : $"{cell} · Sim−Model {v:+0.00;-0.00}% · depth {depth}";
+        }
     }
 
     private void Viewport_MouseLeave(object sender, MouseEventArgs e) => HoverLabel.Text = "";

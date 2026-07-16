@@ -142,6 +142,21 @@
                 </StackPanel>
             </Border>
         </DataTemplate>
+
+        <DataTemplate x:Key="ModelCard">
+            <Border Style="{StaticResource Card}" Width="430">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource CardTitle}" Text="Model" Foreground="{StaticResource AccentInfo}"/>
+                    <TextBlock Foreground="{StaticResource TextDim}" TextWrapping="Wrap" Margin="0,0,0,6"
+                               Text="The surface has a closed form: after every win the skim pins the bank back to its start, so each episode is a geometric run of identical cycles ending in one bust. The waves are bands of constant ladder depth K; the cliffs are where K jumps."/>
+                    <TextBlock Text="{Binding ModelReadoutText}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                    <Button Content="Validate Model" Command="{Binding ValidateModelCommand}" Margin="0,2"
+                            ToolTip="Run a turbo sweep (adds Add Rows new rows at the current width and CI target) and compare every freshly simulated cell against the formula. If the model is exact, ~95% of cells must land within their own 95% confidence interval. Writes a CSV of the worst disagreements to the reports folder."/>
+                    <TextBlock Text="{Binding ValidationText}" TextWrapping="Wrap" Margin="0,6,0,0"
+                               FontFamily="Consolas" FontSize="11"/>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
     </Window.Resources>
 
     <Grid>
@@ -161,6 +176,7 @@
                         <ContentControl ContentTemplate="{StaticResource CasinoCard}" Content="{Binding}"/>
                         <ContentControl ContentTemplate="{StaticResource SaveDataCard}" Content="{Binding}"/>
                         <ContentControl ContentTemplate="{StaticResource TurboCard}" Content="{Binding}"/>
+                        <ContentControl ContentTemplate="{StaticResource ModelCard}" Content="{Binding}"/>
                         <ContentControl ContentTemplate="{StaticResource LeaderboardCard}" Content="{Binding}"/>
                     </WrapPanel>
                 </ScrollViewer>
@@ -169,6 +185,7 @@
             <TabItem Header="Casino"><ContentControl ContentTemplate="{StaticResource CasinoCard}" Content="{Binding}" HorizontalAlignment="Center"/></TabItem>
             <TabItem Header="SaveData"><ContentControl ContentTemplate="{StaticResource SaveDataCard}" Content="{Binding}" HorizontalAlignment="Center"/></TabItem>
             <TabItem Header="Turbo"><ContentControl ContentTemplate="{StaticResource TurboCard}" Content="{Binding}" HorizontalAlignment="Center"/></TabItem>
+            <TabItem Header="Model"><ContentControl ContentTemplate="{StaticResource ModelCard}" Content="{Binding}" HorizontalAlignment="Center"/></TabItem>
             <TabItem Header="Leaderboard"><ContentControl ContentTemplate="{StaticResource LeaderboardCard}" Content="{Binding}" HorizontalAlignment="Center"/></TabItem>
         </TabControl>
 
@@ -187,6 +204,13 @@
                         <TextBlock Style="{StaticResource CardTitle}" Text="Avg Net Profit % — Bet Multi × Start Bank" Margin="0,0,0,4"/>
                         <Button DockPanel.Dock="Right" Content="Reset View" Padding="8,2" FontSize="11"
                                 Click="ResetView_Click"/>
+                        <ComboBox DockPanel.Dock="Right" Width="104" FontSize="11" Margin="0,0,10,0"
+                                  SelectedIndex="{Binding SurfaceView}"
+                                  ToolTip="Simulated: the measured cells. Analytic: the closed-form model of the same surface — instant at any size, no simulation. Residual: simulated − model; if the model is right this is flat noise around 0.">
+                            <ComboBoxItem Content="Simulated"/>
+                            <ComboBoxItem Content="Analytic"/>
+                            <ComboBoxItem Content="Residual"/>
+                        </ComboBox>
                         <TextBlock x:Name="HoverLabel" DockPanel.Dock="Right" Margin="0,0,14,0"
                                    Foreground="{StaticResource AccentWarning}"/>
                     </DockPanel>

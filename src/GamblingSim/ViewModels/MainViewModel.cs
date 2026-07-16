@@ -69,6 +69,9 @@ public class MainViewModel : ViewModelBase, IDisposable
     /// </summary>
     private void PushPlot(double[][] z, PlotGrid grid)
     {
+        _lastRawZ = z;
+        _lastRawGrid = grid;
+
         int keep = PlotHistoryRows;
         if (keep <= 0) keep = Math.Max(1, z.Length == 0 ? 1 : z.Max(r => r.Length));
 
@@ -88,7 +91,59 @@ public class MainViewModel : ViewModelBase, IDisposable
                 grid = grid with { Multi0 = grid.Multi0 + start * grid.MultiInc };
             }
         }
+
+        if (_surfaceView != 0)
+        {
+            var mz = ApplyModelView(z, grid);
+            if (mz == null) return;   // analytic surface unchanged — skip an identical mesh rebuild
+            z = mz;
+        }
         PlotSnapshot?.Invoke(z, grid);
+    }
+
+    /// <summary>
+    /// Analytic: the closed-form surface over the same window — a full rectangle with no
+    /// holes, rendered even before any simulation exists. Residual: simulated − model per
+    /// measured cell; NaN where there's no data or the model is only approximate.
+    /// </summary>
+    private double[][]? ApplyModelView(double[][] z, PlotGrid grid)
+    {
+        double minBet = 0, odds = 0, payout = 0;
+        int cols = 0;
+        EngineLocked(() =>
+        {
+            minBet = _engine.CasinoMinBet;
+            odds = _engine.CasinoWinOdds;
+            payout = _engine.CasinoPayoutRate;
+            cols = _engine.PlotStartBankDataSetSize;
+        });
+        ModelParams = (minBet, odds, payout);
+
+        if (_surfaceView == 1)
+        {
+            // Mesh-size sanity cap: 2500 rows × width is already ~a million triangles.
+            int rows = Math.Min(2500, Math.Max(z.Length, _plotHistoryRows > 0 ? _plotHistoryRows : cols));
+            var key = (rows, cols, grid, minBet, odds, payout);
+            if (key == _analyticKey) return null;   // identical to what's already on screen
+            _analyticKey = key;
+            return AnalyticModel.Surface(rows, cols,
+                grid.Multi0, grid.MultiInc, grid.Bank0, grid.BankInc, minBet, odds, payout);
+        }
+
+        var rz = new double[z.Length][];
+        for (int r = 0; r < z.Length; r++)
+        {
+            rz[r] = new double[z[r].Length];
+            double multi = grid.Multi0 + r * grid.MultiInc;
+            for (int c = 0; c < z[r].Length; c++)
+            {
+                double v = z[r][c];
+                if (!double.IsFinite(v)) { rz[r][c] = double.NaN; continue; }
+                var m = AnalyticModel.Evaluate(multi, grid.Bank0 + c * grid.BankInc, minBet, odds, payout);
+                rz[r][c] = m.Exact ? v - m.NetPct : double.NaN;
+            }
+        }
+        return rz;
     }
 
     public ICommand RestartCommand { get; }
@@ -99,6 +154,7 @@ public class MainViewModel : ViewModelBase, IDisposable
     public ICommand GenerateReportCommand { get; }
     public ICommand ReportAllCommand { get; }
     public ICommand TurboCommand { get; }
+    public ICommand ValidateModelCommand { get; }
 
     public MainViewModel()
     {
@@ -110,6 +166,7 @@ public class MainViewModel : ViewModelBase, IDisposable
         GenerateReportCommand = new RelayCommandP(GenerateReport);
         ReportAllCommand = new RelayCommand(() => GenerateReport(null));
         TurboCommand = new RelayCommand(ToggleTurbo);
+        ValidateModelCommand = new RelayCommand(ValidateModel);
 
         _snapshotTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(33) };
         _snapshotTimer.Tick += (_, _) => Snapshot();
@@ -155,6 +212,9 @@ public class MainViewModel : ViewModelBase, IDisposable
         double[][]? plotZ = null;
         CellResult[]? newResults = null;
         PlotGrid grid = default;
+        (int Rows, int Cols, double Multi0, double MultiInc, double Bank0, double BankInc,
+            double MinBet, double Odds, double Payout) modelKey = default;
+        bool sampleTick = false;
 
         EngineLocked(() =>
         {
@@ -201,8 +261,38 @@ public class MainViewModel : ViewModelBase, IDisposable
                                    : rate.ToString("F0") + " rolls/s";
                 _lastLifetimeRolls = _engine.LifetimeRolls;
                 _lastRateSample = now;
+
+                sampleTick = true;
+                int cols = _engine.PlotStartBankDataSetSize;
+                int rows = Math.Max(_engine.PlotZData.Count,
+                    Math.Min(_plotHistoryRows > 0 ? _plotHistoryRows : cols, 5000));
+                modelKey = (rows, cols,
+                    _engine.SweepMultiOrigin, _engine.PlayerBetMultiIncrement,
+                    _engine.SweepBankOrigin, _engine.PlayerStartBankIncrement,
+                    _engine.CasinoMinBet, _engine.CasinoWinOdds, _engine.CasinoPayoutRate);
             }
         });
+
+        if (sampleTick && modelKey != _lastModelKey)
+        {
+            _lastModelKey = modelKey;
+            ModelParams = (modelKey.MinBet, modelKey.Odds, modelKey.Payout);
+            var key = modelKey;
+            Task.Run(() =>   // the optimum scan can cover millions of cells; keep it off the UI thread
+            {
+                double edgePct = AnalyticModel.HouseEdgePerWagered(key.Odds, key.Payout) * 100;
+                var best = AnalyticModel.Optimum(key.Rows, key.Cols, key.Multi0, key.MultiInc,
+                    key.Bank0, key.BankInc, key.MinBet, key.Odds, key.Payout);
+                string edgeLine = edgePct > 0
+                    ? $"House edge {edgePct:F2}% of every $ wagered — every strategy is EV-negative; the crests only approach 0."
+                    : edgePct < 0
+                    ? $"PLAYER edge {(-edgePct):F2}% of every $ wagered — every strategy is EV-positive."
+                    : "Fair game (zero edge): every strategy nets 0 in expectation.";
+                ModelReadoutText = double.IsFinite(best.NetPct)
+                    ? edgeLine + $"\nModel best on this grid: multi {best.Multi:F2} · bank {best.Bank:F0} → {best.NetPct:+0.00;-0.00}%"
+                    : edgeLine;
+            });
+        }
 
         if (plotZ != null && PlotEnabled) PushPlot(plotZ, grid);
 
@@ -266,7 +356,10 @@ public class MainViewModel : ViewModelBase, IDisposable
         if (_turbo == null) return;
 
         while (_turbo.Results.TryDequeue(out var result))
+        {
             _leaderboard.Report(result);
+            if (_validating) AccumulateValidation(result);
+        }
 
         if (!_turbo.IsFinished)
         {
@@ -276,6 +369,9 @@ public class MainViewModel : ViewModelBase, IDisposable
             int done = _turbo.CellsDone;
             double eta = done > 0 ? secs / done * (_turbo.CellsTotal - done) : 0;
             TurboStatusText = $"TURBO {done}/{_turbo.CellsTotal} cells · {FormatRate(rate)} · ETA {eta:F0}s";
+
+            if (_validating && _valCount > 0)
+                ValidationText = $"comparing… {_valCount:N0} cells · {100.0 * _valCover195 / _valCount:F1}% within ±1.96σ";
 
             // Push the growing surface (incomplete cells are NaN; the mesh skips them).
             if (done != _lastTurboCells && PlotEnabled)
@@ -293,7 +389,10 @@ public class MainViewModel : ViewModelBase, IDisposable
         _livePaused = false;
 
         while (turbo.Results.TryDequeue(out var result))
+        {
             _leaderboard.Report(result);
+            if (_validating) AccumulateValidation(result);
+        }
 
         double elapsed = turbo.Elapsed.Elapsed.TotalSeconds;
         double[][] plotZ = Array.Empty<double[]>();
@@ -312,6 +411,8 @@ public class MainViewModel : ViewModelBase, IDisposable
         TurboStatusText = turbo.WasCancelled
             ? $"Turbo stopped — progress kept: {work}"
             : $"Turbo complete to {turbo.Rows} rows: {work}";
+
+        if (_validating) FinishValidation(turbo.WasCancelled);
 
         Raise(nameof(TurboRunning));
         Raise(nameof(TurboButtonText));
@@ -342,10 +443,144 @@ public class MainViewModel : ViewModelBase, IDisposable
     public string TurboButtonText => _turbo != null ? "Stop Turbo Sweep" : "Start Turbo Sweep";
 
     private int _turboRows = 50;
-    public int TurboRows { get => _turboRows; set => Set(ref _turboRows, Math.Clamp(value, 1, 1000)); }
+    public int TurboRows { get => _turboRows; set => Set(ref _turboRows, Math.Clamp(value, 1, 10000)); }
 
     private string _turboStatusText = "idle";
     public string TurboStatusText { get => _turboStatusText; private set => Set(ref _turboStatusText, value); }
+
+    // ---- Analytic model (the closed form behind the surface; see AnalyticModel) ----
+
+    private double[][]? _lastRawZ;
+    private PlotGrid _lastRawGrid;
+    private (int, int, PlotGrid, double, double, double) _analyticKey;
+    private (int Rows, int Cols, double Multi0, double MultiInc, double Bank0, double BankInc,
+        double MinBet, double Odds, double Payout) _lastModelKey;
+
+    /// <summary>0 = Simulated · 1 = Analytic (closed form) · 2 = Residual (sim − model).</summary>
+    private int _surfaceView;
+    public int SurfaceView
+    {
+        get => _surfaceView;
+        set
+        {
+            if (!Set(ref _surfaceView, Math.Clamp(value, 0, 2))) return;
+            if (!PlotEnabled) return;
+
+            // Re-render the last surface through the new lens; the analytic view needs no data.
+            _analyticKey = default;   // force the analytic rebuild after a round trip through other views
+            if (_lastRawZ != null) PushPlot(_lastRawZ, _lastRawGrid);
+            else
+            {
+                PlotGrid grid = default;
+                EngineLocked(() => grid = EngineGridNoLock());
+                PushPlot(Array.Empty<double[]>(), grid);
+            }
+        }
+    }
+
+    /// <summary>Casino-parameter snapshot so hover-label model lookups don't need the engine lock.</summary>
+    public (double MinBet, double WinOdds, double Payout) ModelParams { get; private set; } = (1, 48.6, 1);
+
+    private string _modelReadoutText = "…";
+    public string ModelReadoutText { get => _modelReadoutText; private set => Set(ref _modelReadoutText, value); }
+
+    private string _validationText = "Not yet run.";
+    public string ValidationText { get => _validationText; private set => Set(ref _validationText, value); }
+
+    // ---- Model validation: backtest the closed form against freshly simulated cells.
+    // Each turbo cell arrives with a 95% CI; if the model is exact, its z-score
+    // (sim − model) / SE is standard normal, so ~95% of cells must land within ±1.96σ. ----
+
+    private bool _validating;
+    private double _valMinBet;
+    private int _valCount, _valFinite, _valCover195, _valCover3, _valNonExact;
+    private double _valSumZ, _valMaxAbsZ;
+    private readonly List<(double Multi, double Bank, double Sim, double Model, double Z)> _valOutliers = new();
+
+    private void ValidateModel()
+    {
+        if (_turbo != null) return;   // a sweep is already running
+
+        _validating = true;
+        _valCount = _valFinite = _valCover195 = _valCover3 = _valNonExact = 0;
+        _valSumZ = _valMaxAbsZ = 0;
+        _valOutliers.Clear();
+
+        _lastTurboCells = 0;
+        _livePaused = true;
+        EngineLocked(() =>
+        {
+            _valMinBet = _engine.CasinoMinBet;
+            _turbo = new TurboSweep(_engine, TurboRows);
+        });
+        TurboStatusText = "TURBO starting…";
+        ValidationText = "comparing…";
+        Raise(nameof(TurboRunning));
+        Raise(nameof(TurboButtonText));
+    }
+
+    private void AccumulateValidation(in CellResult r)
+    {
+        var m = AnalyticModel.Evaluate(r.BetMulti, r.StartBank, _valMinBet, r.WinOdds, r.PayoutRate);
+        if (!m.Exact) { _valNonExact++; return; }
+
+        double se = r.CiHalfWidth / 1.96;
+        double z = se > 0 ? (r.NetPct - m.NetPct) / se
+                 : Math.Abs(r.NetPct - m.NetPct) < 1e-9 ? 0 : double.PositiveInfinity;
+
+        _valCount++;
+        double abs = Math.Abs(z);
+        if (double.IsFinite(z)) { _valFinite++; _valSumZ += z; }
+        if (abs <= 1.96) _valCover195++;
+        if (abs <= 3) _valCover3++;
+        if (abs > _valMaxAbsZ) _valMaxAbsZ = abs;
+        if (abs > 1.96 && _valOutliers.Count < 100_000)
+            _valOutliers.Add((r.BetMulti, r.StartBank, r.NetPct, m.NetPct, z));
+    }
+
+    private void FinishValidation(bool cancelled)
+    {
+        _validating = false;
+        string prefix = cancelled ? "Validation (stopped early)" : "Validation";
+        if (_valCount == 0)
+        {
+            ValidationText = prefix + ": no cells compared — the sweep produced no new cells.";
+            return;
+        }
+
+        double cover = 100.0 * _valCover195 / _valCount;
+        double cover3 = 100.0 * _valCover3 / _valCount;
+        double meanZ = _valFinite > 0 ? _valSumZ / _valFinite : 0;
+
+        string csvName = "";
+        try { csvName = WriteValidationCsv(); } catch { /* the stats above still display */ }
+
+        ValidationText =
+            $"{prefix}: {_valCount:N0} cells\n"
+            + $"{cover:F1}% within ±1.96σ (expect ≈95) · {cover3:F2}% within ±3σ (expect ≈99.7)\n"
+            + $"mean z {meanZ:+0.000;-0.000} (expect ≈0) · max |z| {_valMaxAbsZ:F1}"
+            + (_valNonExact > 0 ? $" · {_valNonExact:N0} outside the exact domain (skipped)" : "")
+            + (csvName.Length > 0 ? $"\nCSV: {csvName}" : "");
+    }
+
+    /// <summary>Summary line + the worst 1000 disagreeing cells, into the reports folder.</summary>
+    private string WriteValidationCsv()
+    {
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine("# GamblingSim model validation - simulated cells vs the closed-form expectation");
+        sb.AppendLine($"# cells,{_valCount},within1.96sigma%,{100.0 * _valCover195 / _valCount:F2}"
+            + $",within3sigma%,{100.0 * _valCover3 / _valCount:F2}"
+            + $",meanZ,{(_valFinite > 0 ? _valSumZ / _valFinite : 0):F4},maxAbsZ,{_valMaxAbsZ:F2}"
+            + $",nonExactSkipped,{_valNonExact}");
+        sb.AppendLine("Bet Multi,Start Bank,Simulated Net %,Model Net %,z");
+        foreach (var o in _valOutliers.OrderByDescending(o => Math.Abs(o.Z)).Take(1000))
+            sb.AppendLine($"{o.Multi:F3},{o.Bank:F2},{o.Sim:F4},{o.Model:F4},{o.Z:F2}");
+
+        Directory.CreateDirectory(ReportIo.ReportsDir);
+        string name = "model_validation_" + DateTimeOffset.Now.ToString("yyyyMMdd_HHmmss") + ".csv";
+        File.WriteAllText(Path.Combine(ReportIo.ReportsDir, name), sb.ToString());
+        return name;
+    }
 
     // ---- Commands ----
 
@@ -361,7 +596,7 @@ public class MainViewModel : ViewModelBase, IDisposable
         });
         _leaderboard.Clear();
         RefreshLeaderboard();
-        PlotSnapshot?.Invoke(Array.Empty<double[]>(), grid);
+        PushPlot(Array.Empty<double[]>(), grid);
     }
 
     /// <summary>
