@@ -65,17 +65,30 @@ public class MainViewModel : ViewModelBase, IDisposable
     /// <summary>
     /// Display-side history window for the 3D surface: only the most recent rows are
     /// shown (0 = auto: as many rows as the surface is wide, keeping it square-ish).
-    /// The grid origin shifts with the trim so hover labels stay correct.
+    /// The window is anchored to the newest row that actually HAS data — a running turbo
+    /// pre-sizes the matrix with NaN rows, and trimming to the tail of those would blank
+    /// the display. The grid origin shifts with the trim so hover labels stay correct.
     /// </summary>
     private void PushPlot(double[][] z, PlotGrid grid)
     {
         int keep = PlotHistoryRows;
         if (keep <= 0) keep = Math.Max(1, z.Length == 0 ? 1 : z.Max(r => r.Length));
-        if (z.Length > keep)
+
+        int lastDataRow = -1;
+        for (int r = z.Length - 1; r >= 0; r--)
         {
-            int skip = z.Length - keep;
-            z = z.Skip(skip).ToArray();
-            grid = grid with { Multi0 = grid.Multi0 + skip * grid.MultiInc };
+            if (z[r].Any(double.IsFinite)) { lastDataRow = r; break; }
+        }
+
+        if (lastDataRow >= 0)
+        {
+            int end = lastDataRow + 1;             // exclusive
+            int start = Math.Max(0, end - keep);
+            if (start > 0 || end < z.Length)
+            {
+                z = z[start..end];
+                grid = grid with { Multi0 = grid.Multi0 + start * grid.MultiInc };
+            }
         }
         PlotSnapshot?.Invoke(z, grid);
     }
@@ -155,7 +168,7 @@ public class MainViewModel : ViewModelBase, IDisposable
             double ciHw = _engine.CurrentCiHalfWidth;
             CiReadoutText = _engine.CellEpisodes < 2
                 ? "collecting…"
-                : $"±{ciHw:F2}% @ {_engine.CellEpisodes:N0} episodes (target ±{_engine.TargetErrorPct:F2}%)";
+                : $"±{ciHw:F2}% @ {_engine.CellEpisodes:N0} eps";
             Wins = _engine.Wins;
             TotalRolls = _engine.TotalRolls;
             WinRateText = _engine.WinRate.ToString("F2") + "%";
@@ -219,25 +232,47 @@ public class MainViewModel : ViewModelBase, IDisposable
 
     public bool LeaderboardEmpty => LeaderboardEntries.Count == 0;
 
+    private DateTime _lastLeaderboardRefresh = DateTime.MinValue;
+
+    /// <summary>
+    /// Update the bound rows in place, and no more than ~3x/sec. A full Clear+re-add at
+    /// 30Hz while turbo streams hundreds of results/sec churns the UI Automation tree
+    /// hard enough that accessibility clients (screen readers, UIA tests) get
+    /// ElementNotAvailable errors walking it mid-rebuild.
+    /// </summary>
     private void RefreshLeaderboard()
     {
         if (_leaderboard.Version == _lastLeaderboardVersion) return;
+
+        var now = DateTime.UtcNow;
+        if ((now - _lastLeaderboardRefresh).TotalMilliseconds < 300) return;
+        _lastLeaderboardRefresh = now;
         _lastLeaderboardVersion = _leaderboard.Version;
         bool wasEmpty = LeaderboardEmpty;
 
-        LeaderboardEntries.Clear();
-        int rank = 1;
-        foreach (var r in _leaderboard.Top())
+        var top = _leaderboard.Top();
+        for (int i = 0; i < top.Count; i++)
         {
-            LeaderboardEntries.Add(new LeaderboardRow(
-                rank.ToString(),
+            var r = top[i];
+            var row = new LeaderboardRow(
+                (i + 1).ToString(),
                 r.BetMulti.ToString("F2"),
                 r.StartBank.ToString("F0"),
                 $"{r.WinOdds:F1}% / {r.PayoutRate:F1}x",
                 $"{r.NetPct:+0.00;-0.00}%",
-                double.IsFinite(r.CiHalfWidth) ? $"±{r.CiHalfWidth:F2}" : "±?"));
-            rank++;
+                double.IsFinite(r.CiHalfWidth) ? $"±{r.CiHalfWidth:F2}" : "±?");
+
+            if (i < LeaderboardEntries.Count)
+            {
+                if (LeaderboardEntries[i] != row) LeaderboardEntries[i] = row;
+            }
+            else
+            {
+                LeaderboardEntries.Add(row);
+            }
         }
+        while (LeaderboardEntries.Count > top.Count)
+            LeaderboardEntries.RemoveAt(LeaderboardEntries.Count - 1);
 
         if (wasEmpty != LeaderboardEmpty) Raise(nameof(LeaderboardEmpty));
     }

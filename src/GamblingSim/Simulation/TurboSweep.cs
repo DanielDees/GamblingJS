@@ -11,11 +11,10 @@ namespace GamblingSim.Simulation;
 /// <summary>
 /// Parallel parameter sweep over the canonical grid, farmed to ProcessorCount-1 workers.
 ///
-/// ADDITIVE: it continues the current surface rather than recomputing it — the work
-/// queue holds only the cells missing from the engine's Z matrix, up to Sweep Rows
-/// (or, if the grid is already complete to that depth, another Sweep Rows beyond it).
-/// Because the queue is row-major, finished work is always a contiguous prefix, so
-/// cancelling keeps all completed progress.
+/// ADDITIVE: it continues the current surface rather than recomputing it — each run
+/// adds Add-Rows new bet-multi rows beyond the current depth (plus whatever cells were
+/// missing from a partial row). Because the queue is row-major, finished work is always
+/// a contiguous prefix, so cancelling keeps all completed progress.
 ///
 /// Each cell runs episodes until the 95% CI half-width of its mean net % reaches the
 /// engine's TargetErrorPct — the same stopping rule as the live sweep.
@@ -64,9 +63,9 @@ public class TurboSweep
 
         var existing = engine.PlotZData.Where(r => r.Count > 0).ToList();
 
-        // Fill up to Sweep Rows; if the surface is already that deep, extend by another
-        // Sweep Rows beyond the current depth (finishing any partial row on the way).
-        int targetRows = existing.Count >= sweepRows ? existing.Count + sweepRows : sweepRows;
+        // Always ADD sweepRows new rows beyond the current depth (finishing any partial
+        // row on the way) — "add N rows", not "compute until row N".
+        int targetRows = existing.Count + sweepRows;
 
         Rows = targetRows;
         _cells = FindMissing(existing, targetRows).ToArray();

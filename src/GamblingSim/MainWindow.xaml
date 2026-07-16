@@ -15,14 +15,14 @@
             <Border Style="{StaticResource Card}">
                 <StackPanel>
                     <TextBlock Style="{StaticResource CardTitle}" Text="Settings" Foreground="{StaticResource AccentSecondary}"/>
-                    <DockPanel Style="{StaticResource CardRow}" ToolTip="Number of recent rolls the 2D chart keeps on screen."><TextBlock Text="History"/><TextBox Text="{Binding History}"/></DockPanel>
-                    <DockPanel Style="{StaticResource CardRow}" ToolTip="Bankroll each episode starts with. Also the origin of the heatmap's WIDTH axis (start bank); the sweep steps it by Start Bank Increment per column."><TextBlock Text="Start Bank"/><TextBox Text="{Binding PlayerStartBank, StringFormat=F2}"/></DockPanel>
-                    <DockPanel Style="{StaticResource CardRow}" ToolTip="Winnings above this are skimmed into Take Home. The sweep keeps it locked to Start Bank."><TextBlock Text="Max Bank"/><TextBox Text="{Binding PlayerMaxBank, StringFormat=F2}"/></DockPanel>
-                    <DockPanel Style="{StaticResource CardRow}" ToolTip="Bet multiplier applied after each loss (the Martingale factor). Also the origin of the heatmap's LENGTH axis (rows); the sweep steps it by Bet Multi Increment per row."><TextBlock Text="Bet Multi"/><TextBox Text="{Binding PlayerBetMulti, StringFormat=F2}"/></DockPanel>
-                    <DockPanel Style="{StaticResource CardRow}" ToolTip="Show the 2D bank / take-home / net-profit chart."><TextBlock Text="Chart Enabled"/><CheckBox IsChecked="{Binding ChartEnabled}"/></DockPanel>
-                    <DockPanel Style="{StaticResource CardRow}" ToolTip="Show the 3D heatmap."><TextBlock Text="Plot Enabled"/><CheckBox IsChecked="{Binding PlotEnabled}"/></DockPanel>
-                    <DockPanel Style="{StaticResource CardRow}" ToolTip="End the episode when the next raised bet no longer fits in the bank, instead of betting whatever remains."><TextBlock Text="Roll Only Safe Bets"/><CheckBox IsChecked="{Binding RollOnlySafe}"/></DockPanel>
-                    <DockPanel Style="{StaticResource CardRow}" ToolTip="Show the legacy General and Player live-stat cards and tabs from the original web app."><TextBlock Text="Show Legacy Cards"/><CheckBox IsChecked="{Binding ShowLegacy}"/></DockPanel>
+                    <DockPanel Style="{StaticResource CardRow}"><TextBlock Style="{StaticResource Info}" ToolTip="Number of recent rolls the 2D chart keeps on screen."/><TextBlock Text="History"/><TextBox Text="{Binding History}"/></DockPanel>
+                    <DockPanel Style="{StaticResource CardRow}"><TextBlock Style="{StaticResource Info}" ToolTip="Bankroll each episode starts with. Also the origin of the heatmap's WIDTH axis (start bank); the sweep steps it by Start Bank Increment per column."/><TextBlock Text="Start Bank"/><TextBox Text="{Binding PlayerStartBank, StringFormat=F2}"/></DockPanel>
+                    <DockPanel Style="{StaticResource CardRow}"><TextBlock Style="{StaticResource Info}" ToolTip="Winnings above this are skimmed into Take Home. The sweep keeps it locked to Start Bank."/><TextBlock Text="Max Bank"/><TextBox Text="{Binding PlayerMaxBank, StringFormat=F2}"/></DockPanel>
+                    <DockPanel Style="{StaticResource CardRow}"><TextBlock Style="{StaticResource Info}" ToolTip="Bet multiplier applied after each loss (the Martingale factor). Also the origin of the heatmap's LENGTH axis (rows); the sweep steps it by Bet Multi Increment per row."/><TextBlock Text="Bet Multi"/><TextBox Text="{Binding PlayerBetMulti, StringFormat=F2}"/></DockPanel>
+                    <DockPanel Style="{StaticResource CardRow}"><TextBlock Style="{StaticResource Info}" ToolTip="Show the 2D bank / take-home / net-profit chart."/><TextBlock Text="Chart Enabled"/><CheckBox IsChecked="{Binding ChartEnabled}"/></DockPanel>
+                    <DockPanel Style="{StaticResource CardRow}"><TextBlock Style="{StaticResource Info}" ToolTip="Show the 3D heatmap."/><TextBlock Text="Plot Enabled"/><CheckBox IsChecked="{Binding PlotEnabled}"/></DockPanel>
+                    <DockPanel Style="{StaticResource CardRow}"><TextBlock Style="{StaticResource Info}" ToolTip="End the episode when the next raised bet no longer fits in the bank, instead of betting whatever remains."/><TextBlock Text="Roll Only Safe Bets"/><CheckBox IsChecked="{Binding RollOnlySafe}"/></DockPanel>
+                    <DockPanel Style="{StaticResource CardRow}"><TextBlock Style="{StaticResource Info}" ToolTip="Show the legacy General and Player live-stat cards and tabs from the original web app."/><TextBlock Text="Show Legacy Cards"/><CheckBox IsChecked="{Binding ShowLegacy}"/></DockPanel>
                     <Button Content="Restart" Command="{Binding RestartCommand}" Margin="0,8,0,2"
                             ToolTip="Reset the sweep to the grid origin and clear the surface, dataset, and leaderboard."/>
                     <Button Content="Export CSV" Command="{Binding ExportCsvCommand}" Margin="0,2"/>
@@ -49,9 +49,9 @@
             <Border Style="{StaticResource Card}">
                 <StackPanel>
                     <TextBlock Style="{StaticResource CardTitle}" Text="Casino" Foreground="{StaticResource AccentWarning}"/>
-                    <DockPanel Style="{StaticResource CardRow}" ToolTip="Winnings multiplier on top of the returned bet: a win pays bet + bet × this."><TextBlock Text="Payout"/><TextBox Text="{Binding CasinoPayoutRate, StringFormat=F2}"/></DockPanel>
-                    <DockPanel Style="{StaticResource CardRow}" ToolTip="Smallest bet the casino accepts; the bet resets to this after every win."><TextBlock Text="Min Bet"/><TextBox Text="{Binding CasinoMinBet, StringFormat=F2}"/></DockPanel>
-                    <DockPanel Style="{StaticResource CardRow}" ToolTip="Chance (%) that any single roll wins."><TextBlock Text="Win %"/><TextBox Text="{Binding CasinoWinOdds, StringFormat=F1}"/></DockPanel>
+                    <DockPanel Style="{StaticResource CardRow}"><TextBlock Style="{StaticResource Info}" ToolTip="Winnings multiplier on top of the returned bet: a win pays bet + bet × this."/><TextBlock Text="Payout"/><TextBox Text="{Binding CasinoPayoutRate, StringFormat=F2}"/></DockPanel>
+                    <DockPanel Style="{StaticResource CardRow}"><TextBlock Style="{StaticResource Info}" ToolTip="Smallest bet the casino accepts; the bet resets to this after every win."/><TextBlock Text="Min Bet"/><TextBox Text="{Binding CasinoMinBet, StringFormat=F2}"/></DockPanel>
+                    <DockPanel Style="{StaticResource CardRow}"><TextBlock Style="{StaticResource Info}" ToolTip="Chance (%) that any single roll wins."/><TextBlock Text="Win %"/><TextBox Text="{Binding CasinoWinOdds, StringFormat=F1}"/></DockPanel>
                 </StackPanel>
             </Border>
         </DataTemplate>
@@ -75,7 +75,7 @@
             <Border Style="{StaticResource Card}" Width="430">
                 <StackPanel>
                     <TextBlock Style="{StaticResource CardTitle}" Text="Leaderboard" Foreground="#FFD34A"/>
-                    <DockPanel Style="{StaticResource CardRow}" ToolTip="How many of the best strategies (highest avg net %) to list. One entry per unique strategy; re-measurements replace the old value."><TextBlock Text="Top N"/><TextBox Text="{Binding LeaderboardSize}"/></DockPanel>
+                    <DockPanel Style="{StaticResource CardRow}"><TextBlock Style="{StaticResource Info}" ToolTip="How many of the best strategies (highest avg net %) to list. One entry per unique strategy; re-measurements replace the old value."/><TextBlock Text="Top N"/><TextBox Text="{Binding LeaderboardSize}"/></DockPanel>
                     <Grid Margin="0,6,0,2">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="26"/>
@@ -125,9 +125,9 @@
             <Border Style="{StaticResource Card}">
                 <StackPanel>
                     <TextBlock Style="{StaticResource CardTitle}" Text="Turbo Sweep" Foreground="#FF6B4A"/>
-                    <DockPanel Style="{StaticResource CardRow}" ToolTip="How many bet-multi rows (LENGTH) the turbo makes sure are computed. If the surface already reaches that deep, it extends by this many more rows instead."><TextBlock Text="Sweep Rows (Bet Multi)"/><TextBox Text="{Binding TurboRows}"/></DockPanel>
+                    <DockPanel Style="{StaticResource CardRow}"><TextBlock Style="{StaticResource Info}" ToolTip="How many NEW bet-multi rows (LENGTH) each turbo run adds beyond the current surface depth. It also finishes any partially computed row on the way."/><TextBlock Text="Add Rows (Bet Multi)"/><TextBox Text="{Binding TurboRows}"/></DockPanel>
                     <TextBlock Foreground="{StaticResource TextDim}" TextWrapping="Wrap" Margin="0,2,0,6"
-                               Text="Continues the current surface in parallel on all cores: fills missing cells up to Sweep Rows, or extends beyond an already-complete grid. Stopping keeps progress. The live table pauses while it works."/>
+                               Text="Extends the current surface in parallel on all cores. Stopping keeps progress. The live table pauses while it works."/>
                     <Button Content="{Binding TurboButtonText}" Command="{Binding TurboCommand}" Margin="0,2"/>
                     <TextBlock Text="{Binding TurboStatusText}" TextWrapping="Wrap" Margin="0,6,0,0" Foreground="#FF6B4A"/>
                 </StackPanel>
@@ -144,23 +144,21 @@
                     <DockPanel Style="{StaticResource CardRow}"><TextBlock Text="Avg Net Profit"/><TextBlock Text="{Binding SavedAvgNetProfitText}" HorizontalAlignment="Right"/></DockPanel>
                     <DockPanel Style="{StaticResource CardRow}"><TextBlock Text="Avg Net Profit %"/><TextBlock Text="{Binding SavedAvgNetProfitPctText}" HorizontalAlignment="Right"/></DockPanel>
                     <Separator Margin="0,6" Background="{StaticResource CardBorder}"/>
-                    <DockPanel Style="{StaticResource CardRow}" ToolTip="LENGTH axis step: how much the bet multiplier grows from one heatmap row to the next."><TextBlock Text="Bet Multi Increment"/><TextBox Text="{Binding PlayerBetMultiIncrement, StringFormat=F3}"/></DockPanel>
-                    <DockPanel Style="{StaticResource CardRow}" ToolTip="WIDTH axis step: how much the start bank grows from one heatmap column to the next."><TextBlock Text="Start Bank Increment"/><TextBox Text="{Binding PlayerStartBankIncrement, StringFormat=F0}"/></DockPanel>
-                    <DockPanel Style="{StaticResource CardRow}" ToolTip="Heatmap WIDTH: how many start-bank columns are computed per row before the sweep moves to the next bet-multi row. Raise it to see longer start-bank trends per multiplier."><TextBlock Text="Heatmap Width"/><TextBox Text="{Binding PlotStartBankDataSetSize}"/></DockPanel>
-                    <DockPanel Style="{StaticResource CardRow}" ToolTip="Heatmap LENGTH: how many of the most recent bet-multi rows the 3D display shows. 0 = auto: match the width so the surface stays square. Display-only — older rows are still kept, exported, and used by turbo."><TextBlock Text="Heatmap Length"/><TextBox Text="{Binding PlotHistoryRows}"/></DockPanel>
+                    <DockPanel Style="{StaticResource CardRow}"><TextBlock Style="{StaticResource Info}" ToolTip="LENGTH axis step: how much the bet multiplier grows from one heatmap row to the next."/><TextBlock Text="Bet Multi Increment"/><TextBox Text="{Binding PlayerBetMultiIncrement, StringFormat=F3}"/></DockPanel>
+                    <DockPanel Style="{StaticResource CardRow}"><TextBlock Style="{StaticResource Info}" ToolTip="WIDTH axis step: how much the start bank grows from one heatmap column to the next."/><TextBlock Text="Start Bank Increment"/><TextBox Text="{Binding PlayerStartBankIncrement, StringFormat=F0}"/></DockPanel>
+                    <DockPanel Style="{StaticResource CardRow}"><TextBlock Style="{StaticResource Info}" ToolTip="Heatmap WIDTH: how many start-bank columns are computed per row before the sweep moves to the next bet-multi row. Raise it to see longer start-bank trends per multiplier."/><TextBlock Text="Heatmap Width"/><TextBox Text="{Binding PlotStartBankDataSetSize}"/></DockPanel>
+                    <DockPanel Style="{StaticResource CardRow}"><TextBlock Style="{StaticResource Info}" ToolTip="Heatmap LENGTH: how many of the most recent bet-multi rows the 3D display shows. 0 = auto: match the width so the surface stays square. Display-only — older rows are still kept, exported, and used by turbo."/><TextBlock Text="Heatmap Length"/><TextBox Text="{Binding PlotHistoryRows}"/></DockPanel>
                     <Separator Margin="0,6" Background="{StaticResource CardBorder}"/>
-                    <DockPanel Style="{StaticResource CardRow}"
-                               ToolTip="Precision target per plot point: episodes run until the point's avg net % is within this ± at 95% confidence. Smaller = more accurate but slower.">
-                        <TextBlock Text="Error Bar"/>
+                    <DockPanel Style="{StaticResource CardRow}">
+                        <TextBlock Style="{StaticResource Info}" ToolTip="95% confidence-interval target per plot point: episodes run until the point's avg net % is pinned within this ±. Smaller = more accurate but slower."/>
+                        <TextBlock Text="CI Target"/>
                         <Button DockPanel.Dock="Right" Content="+" Width="24" Padding="0,1" Command="{Binding ErrorUpCommand}" Margin="4,0,0,0"/>
                         <Button DockPanel.Dock="Right" Content="–" Width="24" Padding="0,1" Command="{Binding ErrorDownCommand}"/>
                         <TextBlock DockPanel.Dock="Right" Text="{Binding TargetErrorPct, StringFormat={}±{0:F2}%}" Margin="8,0,8,0" MinWidth="50"/>
                         <Slider Minimum="0.05" Maximum="5.0" TickFrequency="0.05" IsSnapToTickEnabled="True"
                                 Value="{Binding TargetErrorPct}" Margin="10,0,0,0" VerticalAlignment="Center"/>
                     </DockPanel>
-                    <TextBlock Text="Each plot point runs episodes until its avg net % is pinned down to this ±% at 95% confidence."
-                               Foreground="{StaticResource TextDim}" TextWrapping="Wrap" Margin="0,2,0,4"/>
-                    <DockPanel Style="{StaticResource CardRow}" ToolTip="Live progress of the plot point being measured right now."><TextBlock Text="Cell Precision"/><TextBlock Text="{Binding CiReadoutText}" HorizontalAlignment="Right"/></DockPanel>
+                    <DockPanel Style="{StaticResource CardRow}"><TextBlock Style="{StaticResource Info}" ToolTip="Live progress of the plot point being measured right now."/><TextBlock Text="Cell Precision"/><TextBlock Text="{Binding CiReadoutText}" HorizontalAlignment="Right" Margin="8,0,0,0"/></DockPanel>
                 </StackPanel>
             </Border>
         </DataTemplate>
@@ -232,12 +230,15 @@
                         <TextBlock x:Name="HoverLabel" DockPanel.Dock="Right" Margin="0,0,14,0"
                                    Foreground="{StaticResource AccentWarning}"/>
                     </DockPanel>
+                    <!-- Pan disabled and zoom kept on the camera target: the mesh is centered
+                         at the origin, so rotation/zoom always pivot on the heatmap's center. -->
                     <h:HelixViewport3D x:Name="Viewport" Background="#17171C" ShowViewCube="False"
                                        ZoomExtentsWhenLoaded="False"
                                        CameraRotationMode="Turntable"
                                        ModelUpDirection="0,1,0"
                                        RotateAroundMouseDownPoint="False"
-                                       ZoomAroundMouseDownPoint="True"
+                                       ZoomAroundMouseDownPoint="False"
+                                       IsPanEnabled="False"
                                        MouseMove="Viewport_MouseMove"
                                        MouseLeave="Viewport_MouseLeave">
                         <h:HelixViewport3D.Camera>
