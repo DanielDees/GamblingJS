@@ -14,6 +14,9 @@ namespace GamblingSim.ViewModels;
 /// <summary>Axis definition of a Z matrix: cell (row, col) = (Multi0 + row*MultiInc, Bank0 + col*BankInc).</summary>
 public readonly record struct PlotGrid(double Multi0, double MultiInc, double Bank0, double BankInc);
 
+/// <summary>One preformatted leaderboard line.</summary>
+public record LeaderboardRow(string Rank, string BetMulti, string StartBank, string Casino, string NetPct, string Ci);
+
 /// <summary>
 /// Owns the engine, runs the simulation loop on a background thread, and snapshots
 /// engine state onto bindable properties ~30x/sec. The web app did simulation,
@@ -32,6 +35,23 @@ public class MainViewModel : ViewModelBase, IDisposable
     private volatile bool _livePaused;
     private int _lastTurboCells;
 
+    // .NET monitors are not fair: the unthrottled sim loop re-acquires the engine lock
+    // fast enough to starve the UI thread indefinitely. UI-side lock takers register
+    // here and the sim loop yields until they're served.
+    private int _uiWaiters;
+
+    private void EngineLocked(Action action)
+    {
+        Interlocked.Increment(ref _uiWaiters);
+        try { lock (_engine.Sync) action(); }
+        finally { Interlocked.Decrement(ref _uiWaiters); }
+    }
+
+    private readonly Leaderboard _leaderboard = new();
+    private int _lastLeaderboardVersion = -1;
+
+    public System.Collections.ObjectModel.ObservableCollection<LeaderboardRow> LeaderboardEntries { get; } = new();
+
     /// <summary>Raised on the UI thread with the latest chart points (or empty when chart is off).</summary>
     public event Action<RollPoint[]>? ChartSnapshot;
 
@@ -42,9 +62,29 @@ public class MainViewModel : ViewModelBase, IDisposable
         _engine.SweepMultiOrigin, _engine.PlayerBetMultiIncrement,
         _engine.SweepBankOrigin, _engine.PlayerStartBankIncrement);
 
+    /// <summary>
+    /// Display-side history window for the 3D surface: only the most recent rows are
+    /// shown (0 = auto: as many rows as the surface is wide, keeping it square-ish).
+    /// The grid origin shifts with the trim so hover labels stay correct.
+    /// </summary>
+    private void PushPlot(double[][] z, PlotGrid grid)
+    {
+        int keep = PlotHistoryRows;
+        if (keep <= 0) keep = Math.Max(1, z.Length == 0 ? 1 : z.Max(r => r.Length));
+        if (z.Length > keep)
+        {
+            int skip = z.Length - keep;
+            z = z.Skip(skip).ToArray();
+            grid = grid with { Multi0 = grid.Multi0 + skip * grid.MultiInc };
+        }
+        PlotSnapshot?.Invoke(z, grid);
+    }
+
     public ICommand RestartCommand { get; }
     public ICommand ExportCsvCommand { get; }
     public ICommand ImportCsvCommand { get; }
+    public ICommand ErrorUpCommand { get; }
+    public ICommand ErrorDownCommand { get; }
     public ICommand TurboCommand { get; }
 
     public MainViewModel()
@@ -52,6 +92,8 @@ public class MainViewModel : ViewModelBase, IDisposable
         RestartCommand = new RelayCommand(Restart);
         ExportCsvCommand = new RelayCommand(ExportCsv);
         ImportCsvCommand = new RelayCommand(ImportCsv);
+        ErrorUpCommand = new RelayCommand(() => TargetErrorPct += 0.05);
+        ErrorDownCommand = new RelayCommand(() => TargetErrorPct -= 0.05);
         TurboCommand = new RelayCommand(ToggleTurbo);
 
         _snapshotTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(33) };
@@ -65,6 +107,9 @@ public class MainViewModel : ViewModelBase, IDisposable
 
     private void SimLoop(CancellationToken ct)
     {
+        // Unthrottled: the web app's roll-rate pacing only existed so the sim wouldn't
+        // freeze the browser tab. Hold the lock for ~4ms batches so the 30Hz snapshot
+        // timer can slip in between.
         var sw = new Stopwatch();
         while (!ct.IsCancellationRequested)
         {
@@ -75,24 +120,16 @@ public class MainViewModel : ViewModelBase, IDisposable
                 continue;
             }
 
-            int rollRate, batch;
-            lock (_engine.Sync) { rollRate = _engine.RollRate; batch = _engine.RollsPerBatch; }
-
-            // Web semantics: run a batch, then wait 1000/rollRate ms (500ms when rate is 0).
-            double delayMs = rollRate > 0 ? 1000.0 / rollRate : 500;
-
             sw.Restart();
             lock (_engine.Sync)
             {
-                for (int i = 0; i < batch; i++) _engine.PlayRound();
+                do
+                {
+                    for (int i = 0; i < 512; i++) _engine.PlayRound();
+                } while (sw.ElapsedMilliseconds < 4 && Volatile.Read(ref _uiWaiters) == 0);
             }
-
-            double remaining = delayMs - sw.Elapsed.TotalMilliseconds;
-            if (remaining >= 1)
-            {
-                try { Task.Delay((int)remaining, ct).Wait(ct); } catch (OperationCanceledException) { break; }
-            }
-            // If we can't keep up with the requested rate, run flat out.
+            while (Volatile.Read(ref _uiWaiters) > 0) Thread.Yield();
+            Thread.Yield();
         }
     }
 
@@ -102,11 +139,23 @@ public class MainViewModel : ViewModelBase, IDisposable
     {
         RollPoint[]? chartPoints = null;
         double[][]? plotZ = null;
-        PlotGrid grid;
+        CellResult[]? newResults = null;
+        PlotGrid grid = default;
 
-        lock (_engine.Sync)
+        EngineLocked(() =>
         {
             grid = EngineGridNoLock();
+
+            if (_engine.PendingResults.Count > 0)
+            {
+                newResults = _engine.PendingResults.ToArray();
+                _engine.PendingResults.Clear();
+            }
+
+            double ciHw = _engine.CurrentCiHalfWidth;
+            CiReadoutText = _engine.CellEpisodes < 2
+                ? "collecting…"
+                : $"±{ciHw:F2}% @ {_engine.CellEpisodes:N0} episodes (target ±{_engine.TargetErrorPct:F2}%)";
             Wins = _engine.Wins;
             TotalRolls = _engine.TotalRolls;
             WinRateText = _engine.WinRate.ToString("F2") + "%";
@@ -156,17 +205,49 @@ public class MainViewModel : ViewModelBase, IDisposable
                 _lastLifetimeRolls = _engine.LifetimeRolls;
                 _lastRateSample = now;
             }
-        }
+        });
 
         if (chartPoints != null) ChartSnapshot?.Invoke(chartPoints);
-        if (plotZ != null && PlotEnabled) PlotSnapshot?.Invoke(plotZ, grid);
+        if (plotZ != null && PlotEnabled) PushPlot(plotZ, grid);
+
+        if (newResults != null)
+            foreach (var r in newResults) _leaderboard.Report(r);
 
         PollTurbo();
+        RefreshLeaderboard();
+    }
+
+    public bool LeaderboardEmpty => LeaderboardEntries.Count == 0;
+
+    private void RefreshLeaderboard()
+    {
+        if (_leaderboard.Version == _lastLeaderboardVersion) return;
+        _lastLeaderboardVersion = _leaderboard.Version;
+        bool wasEmpty = LeaderboardEmpty;
+
+        LeaderboardEntries.Clear();
+        int rank = 1;
+        foreach (var r in _leaderboard.Top())
+        {
+            LeaderboardEntries.Add(new LeaderboardRow(
+                rank.ToString(),
+                r.BetMulti.ToString("F2"),
+                r.StartBank.ToString("F0"),
+                $"{r.WinOdds:F1}% / {r.PayoutRate:F1}x",
+                $"{r.NetPct:+0.00;-0.00}%",
+                double.IsFinite(r.CiHalfWidth) ? $"±{r.CiHalfWidth:F2}" : "±?"));
+            rank++;
+        }
+
+        if (wasEmpty != LeaderboardEmpty) Raise(nameof(LeaderboardEmpty));
     }
 
     private void PollTurbo()
     {
         if (_turbo == null) return;
+
+        while (_turbo.Results.TryDequeue(out var result))
+            _leaderboard.Report(result);
 
         if (!_turbo.IsFinished)
         {
@@ -181,37 +262,38 @@ public class MainViewModel : ViewModelBase, IDisposable
             if (done != _lastTurboCells && PlotEnabled)
             {
                 _lastTurboCells = done;
-                PlotSnapshot?.Invoke(_turbo.CopyZ(),
+                PushPlot(_turbo.CopyZ(),
                     new PlotGrid(_turbo.Multi0, _turbo.MultiInc, _turbo.Bank0, _turbo.BankInc));
             }
             return;
         }
 
-        // Finished: merge a complete run, discard a cancelled one.
+        // Finished (or stopped): merge everything completed — turbo is additive now.
         var turbo = _turbo;
         _turbo = null;
         _livePaused = false;
 
-        if (!turbo.WasCancelled && turbo.CellsDone == turbo.CellsTotal)
+        while (turbo.Results.TryDequeue(out var result))
+            _leaderboard.Report(result);
+
+        double elapsed = turbo.Elapsed.Elapsed.TotalSeconds;
+        double[][] plotZ = Array.Empty<double[]>();
+        PlotGrid grid = default;
+        EngineLocked(() =>
         {
-            double secs = turbo.Elapsed.Elapsed.TotalSeconds;
-            double[][] plotZ;
-            PlotGrid grid;
-            lock (_engine.Sync)
-            {
-                _engine.ReplacePlotData(turbo.ToPlotData());
-                _engine.PlotDirty = false;
-                plotZ = _engine.PlotZData.Select(r => r.ToArray()).ToArray();
-                grid = EngineGridNoLock();
-            }
-            if (PlotEnabled) PlotSnapshot?.Invoke(plotZ, grid);
-            TurboStatusText = $"Turbo complete: {turbo.Rows}×{turbo.Cols} cells, "
-                + $"{turbo.RollsSoFar:N0} rolls in {secs:F1}s ({FormatRate(turbo.RollsSoFar / Math.Max(secs, 0.001))})";
-        }
-        else
-        {
-            TurboStatusText = "Turbo cancelled — partial results discarded";
-        }
+            _engine.ReplacePlotData(turbo.ToPlotData());
+            _engine.PlotDirty = false;
+            plotZ = _engine.PlotZData.Select(r => r.ToArray()).ToArray();
+            grid = EngineGridNoLock();
+        });
+        if (PlotEnabled) PushPlot(plotZ, grid);
+
+        string work = $"{turbo.CellsDone:N0}/{turbo.CellsTotal:N0} cells, {turbo.RollsSoFar:N0} rolls "
+            + $"in {elapsed:F1}s ({FormatRate(turbo.RollsSoFar / Math.Max(elapsed, 0.001))})";
+        TurboStatusText = turbo.WasCancelled
+            ? $"Turbo stopped — progress kept: {work}"
+            : $"Turbo complete to {turbo.Rows} rows: {work}";
+
         Raise(nameof(TurboRunning));
         Raise(nameof(TurboButtonText));
     }
@@ -231,7 +313,7 @@ public class MainViewModel : ViewModelBase, IDisposable
 
         _lastTurboCells = 0;
         _livePaused = true;
-        lock (_engine.Sync) _turbo = new TurboSweep(_engine, TurboRows);
+        EngineLocked(() => _turbo = new TurboSweep(_engine, TurboRows));
         TurboStatusText = "TURBO starting…";
         Raise(nameof(TurboRunning));
         Raise(nameof(TurboButtonText));
@@ -250,21 +332,24 @@ public class MainViewModel : ViewModelBase, IDisposable
 
     private void Restart()
     {
-        PlotGrid grid;
-        lock (_engine.Sync)
+        PlotGrid grid = default;
+        EngineLocked(() =>
         {
             _engine.ResetSweep();
+            _engine.PendingResults.Clear();
             _engine.PlotDirty = false;
             grid = EngineGridNoLock();
-        }
+        });
+        _leaderboard.Clear();
+        RefreshLeaderboard();
         ChartSnapshot?.Invoke(Array.Empty<RollPoint>());
         PlotSnapshot?.Invoke(Array.Empty<double[]>(), grid);
     }
 
     private void ExportCsv()
     {
-        string csv;
-        lock (_engine.Sync) csv = PlotCsv.Export(_engine.PlotZData);
+        string csv = "";
+        EngineLocked(() => csv = PlotCsv.Export(_engine.PlotZData));
 
         var dialog = new SaveFileDialog
         {
@@ -281,16 +366,16 @@ public class MainViewModel : ViewModelBase, IDisposable
         if (dialog.ShowDialog() != true) return;
 
         var data = PlotCsv.Parse(File.ReadAllText(dialog.FileName));
-        double[][] plotZ;
-        PlotGrid grid;
-        lock (_engine.Sync)
+        double[][] plotZ = Array.Empty<double[]>();
+        PlotGrid grid = default;
+        EngineLocked(() =>
         {
             _engine.ReplacePlotData(data);
             plotZ = _engine.PlotZData.Select(r => r.ToArray()).ToArray();
             _engine.PlotDirty = false;
             grid = EngineGridNoLock();
-        }
-        PlotSnapshot?.Invoke(plotZ, grid);
+        });
+        PushPlot(plotZ, grid);
     }
 
     public void Dispose()
@@ -301,18 +386,45 @@ public class MainViewModel : ViewModelBase, IDisposable
 
     // ---- Settings (two-way bound; proxied to the engine under its lock) ----
 
-    private T ReadEngine<T>(Func<CasinoEngine, T> get) { lock (_engine.Sync) return get(_engine); }
+    private T ReadEngine<T>(Func<CasinoEngine, T> get)
+    {
+        T result = default!;
+        EngineLocked(() => result = get(_engine));
+        return result;
+    }
+
     private void WriteEngine(Action<CasinoEngine> set, [System.Runtime.CompilerServices.CallerMemberName] string? name = null)
-    { lock (_engine.Sync) set(_engine); Raise(name); }
+    { EngineLocked(() => set(_engine)); Raise(name); }
 
     public int History { get => ReadEngine(e => e.History); set => WriteEngine(e => e.History = Math.Clamp(value, 0, 1000)); }
     public bool ChartEnabled { get => ReadEngine(e => e.ChartEnabled); set => WriteEngine(e => e.ChartEnabled = value); }
     public bool PlotEnabled { get => ReadEngine(e => e.PlotEnabled); set => WriteEngine(e => e.PlotEnabled = value); }
 
-    public int RollRate { get => ReadEngine(e => e.RollRate); set => WriteEngine(e => e.RollRate = Math.Clamp(value, 0, 1000)); }
-    public int RollsPerBatch { get => ReadEngine(e => e.RollsPerBatch); set => WriteEngine(e => e.RollsPerBatch = Math.Clamp(value, 1, 1_000_000)); }
-    public double MinBankPercent { get => ReadEngine(e => e.MinBankPercent); set => WriteEngine(e => e.MinBankPercent = value); }
     public bool RollOnlySafe { get => ReadEngine(e => e.RollOnlySafe); set => WriteEngine(e => e.RollOnlySafe = value); }
+
+    public double TargetErrorPct
+    {
+        get => ReadEngine(e => e.TargetErrorPct);
+        set => WriteEngine(e => e.TargetErrorPct = Math.Clamp(Math.Round(value, 2), 0.05, 5.0));
+    }
+
+    private bool _showLegacy;
+    public bool ShowLegacy { get => _showLegacy; set => Set(ref _showLegacy, value); }
+
+    private int _plotHistoryRows;
+    /// <summary>Rows of the surface to display; 0 = auto (match the width, stay square).</summary>
+    public int PlotHistoryRows { get => _plotHistoryRows; set => Set(ref _plotHistoryRows, Math.Clamp(value, 0, 100000)); }
+
+    public int LeaderboardSize
+    {
+        get => _leaderboard.Capacity;
+        set
+        {
+            _leaderboard.Capacity = Math.Clamp(value, 1, 100);
+            Raise();
+            _lastLeaderboardVersion = -1; // force a rebuild at the next snapshot
+        }
+    }
 
     public double CasinoPayoutRate { get => ReadEngine(e => e.CasinoPayoutRate); set => WriteEngine(e => e.CasinoPayoutRate = value); }
     public double CasinoWinOdds { get => ReadEngine(e => e.CasinoWinOdds); set => WriteEngine(e => e.CasinoWinOdds = Math.Clamp(value, 0, 100)); }
@@ -327,7 +439,6 @@ public class MainViewModel : ViewModelBase, IDisposable
     public double PlayerBetMultiIncrement { get => ReadEngine(e => e.PlayerBetMultiIncrement); set => WriteEngine(e => e.PlayerBetMultiIncrement = value); }
 
     public int PlotStartBankDataSetSize { get => ReadEngine(e => e.PlotStartBankDataSetSize); set => WriteEngine(e => e.PlotStartBankDataSetSize = Math.Max(2, value)); }
-    public int PlotPointDataSetSize { get => ReadEngine(e => e.PlotPointDataSetSize); set => WriteEngine(e => e.PlotPointDataSetSize = Math.Max(1, value)); }
 
     // ---- Read-only stats (set by Snapshot) ----
 
@@ -351,6 +462,7 @@ public class MainViewModel : ViewModelBase, IDisposable
     private string _savedAvgRollsText = ""; public string SavedAvgRollsText { get => _savedAvgRollsText; private set => Set(ref _savedAvgRollsText, value); }
     private string _savedAvgNetProfitText = ""; public string SavedAvgNetProfitText { get => _savedAvgNetProfitText; private set => Set(ref _savedAvgNetProfitText, value); }
     private string _savedAvgNetProfitPctText = ""; public string SavedAvgNetProfitPctText { get => _savedAvgNetProfitPctText; private set => Set(ref _savedAvgNetProfitPctText, value); }
+    private string _ciReadoutText = "collecting…"; public string CiReadoutText { get => _ciReadoutText; private set => Set(ref _ciReadoutText, value); }
 
     private string _rollsPerSecondText = "warming up…"; public string RollsPerSecondText { get => _rollsPerSecondText; private set => Set(ref _rollsPerSecondText, value); }
     private string _sweepText = ""; public string SweepText { get => _sweepText; private set => Set(ref _sweepText, value); }

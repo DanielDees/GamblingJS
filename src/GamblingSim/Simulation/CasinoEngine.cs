@@ -23,10 +23,6 @@ public class CasinoEngine
     public int History = 80;
     public bool ChartEnabled = false;
     public bool PlotEnabled = true;
-
-    public int RollRate = 200;            // batches per second (web: default_roll_rate)
-    public int RollsPerBatch = 4500;      // web hardcoded 4500 rolls per timer tick
-    public double MinBankPercent = 0;     // present in web UI; unused by logic there too
     public bool RollOnlySafe = true;
 
     public double CasinoPayoutRate = 1;
@@ -48,7 +44,19 @@ public class CasinoEngine
     public double SweepBankOrigin = 10;
 
     public int PlotStartBankDataSetSize = 50;
-    public int PlotPointDataSetSize = 3000;
+
+    /// <summary>
+    /// Target precision of each plot point: episodes run until the 95% confidence
+    /// half-width of the cell's mean net % is at or below this (in % of start bank).
+    /// Replaces the web app's fixed episodes-per-cell count.
+    /// </summary>
+    public double TargetErrorPct = 0.5;
+
+    /// <summary>Don't trust the variance estimate before this many episodes (heavy-tailed outcomes).</summary>
+    public const int CellEpisodeFloor = 256;
+
+    /// <summary>Runaway guard: a cell is recorded at this many episodes even if the CI never tightens.</summary>
+    public const int CellEpisodeCap = 5_000_000;
 
     // ---- Live state ----
     public double PlayerBank = 10;
@@ -63,8 +71,16 @@ public class CasinoEngine
     /// <summary>Never reset — used for the rolls/sec throughput display.</summary>
     public long LifetimeRolls = 0;
 
-    public readonly List<int> SavedRolls = new();
-    public readonly List<double> SavedNetProfit = new();
+    // Running stats over the current cell's completed episodes (Welford), replacing the
+    // web app's ever-growing savedRolls/savedNetProfit arrays.
+    public int CellEpisodes;
+    public double CellNetMean;       // mean per-episode net profit, in $
+    public double CellNetM2;         // Welford sum of squared deviations
+    public long CellRollsSum;
+    public int CellPositiveCount;
+
+    /// <summary>Completed cells not yet consumed by the UI (leaderboard feed). Guarded by <see cref="Sync"/>.</summary>
+    public readonly List<CellResult> PendingResults = new();
 
     /// <summary>Z data for the surface: rows = bet-multi steps, cols = start-bank steps.</summary>
     public readonly List<List<double>> PlotZData = new() { new List<double>() };
@@ -123,17 +139,20 @@ public class CasinoEngine
 
     public double WinRate => TotalRolls == 0 ? 0 : (double)Wins / TotalRolls * 100;
 
-    public double SavedAverageRolls => SavedRolls.Count == 0 ? 0 : SavedRolls.Average();
+    public double SavedAverageRolls => CellEpisodes == 0 ? 0 : (double)CellRollsSum / CellEpisodes;
 
-    public double SavedAverageNetProfit => SavedNetProfit.Count == 0 ? 0 : SavedNetProfit.Average();
+    public double SavedAverageNetProfit => CellEpisodes == 0 ? 0 : CellNetMean;
 
     public double SavedAverageNetProfitPercent => SavedAverageNetProfit / PlayerStartBank * 100;
 
-    public int SavedDatasetSize => SavedRolls.Count;
+    public int SavedDatasetSize => CellEpisodes;
 
-    public double SavedDataPositiveRate => SavedNetProfit.Count == 0
-        ? 0
-        : (double)SavedNetProfit.Count(p => p >= 0) / SavedNetProfit.Count;
+    public double SavedDataPositiveRate => CellEpisodes == 0 ? 0 : (double)CellPositiveCount / CellEpisodes;
+
+    /// <summary>95% CI half-width of the cell's mean net profit, in % of start bank.</summary>
+    public double CurrentCiHalfWidth => CellEpisodes < 2
+        ? double.PositiveInfinity
+        : 1.96 * Math.Sqrt(CellNetM2 / ((double)CellEpisodes * (CellEpisodes - 1))) / PlayerStartBank * 100;
 
     // ---- Round logic (mirror game.js methods) ----
 
@@ -210,19 +229,34 @@ public class CasinoEngine
         }
         else
         {
-            SavedRolls.Add(TotalRolls);
-            SavedNetProfit.Add(PlayerTakeHome + PlayerBank - PlayerStartBank);
+            // Episode over: fold its net into the cell's running mean/variance (Welford).
+            double net = PlayerTakeHome + PlayerBank - PlayerStartBank;
+            CellEpisodes++;
+            double delta = net - CellNetMean;
+            CellNetMean += delta / CellEpisodes;
+            CellNetM2 += delta * (net - CellNetMean);
+            CellRollsSum += TotalRolls;
+            if (net >= 0) CellPositiveCount++;
             SoftReset();
-        }
 
-        // Continue until the long-term return rate drops below -(50 - winRate); the 50000
-        // cap softlock-protects strategies that beat the buffer. (Same rule as the web app.)
-        if ((SavedDatasetSize >= PlotPointDataSetSize && SavedAverageNetProfitPercent < -(50 - WinRate))
-            || SavedDatasetSize > 50000)
-        {
-            SaveDataPoint();
-            HardReset();
+            if (CellComplete())
+            {
+                SaveDataPoint();
+                HardReset();
+            }
         }
+    }
+
+    /// <summary>
+    /// Error-bar stopping rule: the cell is done when its mean is pinned down to
+    /// ±TargetErrorPct at 95% confidence (checked every 64 episodes past the floor),
+    /// or the episode cap is hit.
+    /// </summary>
+    private bool CellComplete()
+    {
+        if (CellEpisodes >= CellEpisodeCap) return true;
+        if (CellEpisodes < CellEpisodeFloor || (CellEpisodes & 63) != 0) return false;
+        return CurrentCiHalfWidth <= TargetErrorPct;
     }
 
     /// <summary>
@@ -233,6 +267,14 @@ public class CasinoEngine
     {
         int y = PlotZData.Count - 1;
         PlotZData[y].Add(SavedAverageNetProfitPercent);
+
+        // Record the strategy for the leaderboard before the sweep advances the params —
+        // unless the cell never placed a bet (high multi vs. small bank ends every episode
+        // on the spot); its 0.00% is a non-result that would flood the board.
+        if (CellRollsSum > 0)
+            PendingResults.Add(new CellResult(
+                PlayerBetMulti, PlayerStartBank, CasinoWinOdds, CasinoPayoutRate,
+                SavedAverageNetProfitPercent, CurrentCiHalfWidth, CellEpisodes));
 
         PlayerStartBank += PlayerStartBankIncrement;
         PlayerMaxBank += PlayerStartBankIncrement;
@@ -264,12 +306,15 @@ public class CasinoEngine
         ChartPoints.Clear();
     }
 
-    /// <summary>Soft reset + clear the episode dataset. Like the web app, the Z matrix survives.</summary>
+    /// <summary>Soft reset + clear the cell's episode statistics. The Z matrix survives.</summary>
     public void HardReset()
     {
         SoftReset();
-        SavedRolls.Clear();
-        SavedNetProfit.Clear();
+        CellEpisodes = 0;
+        CellNetMean = 0;
+        CellNetM2 = 0;
+        CellRollsSum = 0;
+        CellPositiveCount = 0;
     }
 
     public void ClearChart() => ChartPoints.Clear();
@@ -280,9 +325,6 @@ public class CasinoEngine
     /// </summary>
     public void ReplacePlotData(List<List<double>> data)
     {
-        SavedRolls.Clear();
-        SavedNetProfit.Clear();
-
         PlotZData.Clear();
         PlotZData.AddRange(data.Where(r => r.Count > 0));
         int rows = PlotZData.Count;
@@ -292,7 +334,7 @@ public class CasinoEngine
         PlayerStartBank = SweepBankOrigin;
         PlayerMaxBank = SweepBankOrigin;
 
-        SoftReset();
+        HardReset();
         PlotDirty = true;
     }
 

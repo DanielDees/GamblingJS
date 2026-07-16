@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Threading;
@@ -7,28 +9,28 @@ using System.Threading.Tasks;
 namespace GamblingSim.Simulation;
 
 /// <summary>
-/// Parallel parameter sweep: every (bet multi x start bank) cell is an independent
-/// Monte Carlo experiment, so cells are farmed out to ProcessorCount-1 workers, each
-/// with a private RNG and a register-friendly local-variable copy of the round loop.
+/// Parallel parameter sweep over the canonical grid, farmed to ProcessorCount-1 workers.
 ///
-/// Episode semantics mirror CasinoEngine.PlayRound exactly. Each cell runs exactly
-/// PlotPointDataSetSize episodes: that is what the live sweep's softlock rule works
-/// out to as well — once the dataset reaches that size, the per-roll check fires
-/// within the first roll or two of the next episode (whenever the young episode's
-/// running win rate exceeds 50 + avg-net-profit-%), so the recorded value is the
-/// average over exactly that many episodes.
+/// ADDITIVE: it continues the current surface rather than recomputing it — the work
+/// queue holds only the cells missing from the engine's Z matrix, up to Sweep Rows
+/// (or, if the grid is already complete to that depth, another Sweep Rows beyond it).
+/// Because the queue is row-major, finished work is always a contiguous prefix, so
+/// cancelling keeps all completed progress.
 ///
-/// The grid is the engine's canonical sweep grid (SweepMultiOrigin/SweepBankOrigin),
-/// NOT the live-drifted PlayerBetMulti/PlayerStartBank, so turbo rows and live rows
-/// land on the same axes.
+/// Each cell runs episodes until the 95% CI half-width of its mean net % reaches the
+/// engine's TargetErrorPct — the same stopping rule as the live sweep.
 /// </summary>
 public class TurboSweep
 {
-    public readonly int Rows;
+    public readonly int Rows;      // target row count of the surface after this run
     public readonly int Cols;
     public readonly Stopwatch Elapsed = Stopwatch.StartNew();
 
-    private readonly double[][] _z;                 // NaN until the cell completes
+    /// <summary>Completed cells for the leaderboard, drained by the UI.</summary>
+    public readonly ConcurrentQueue<CellResult> Results = new();
+
+    private readonly double[][] _z;        // NaN until computed; prefilled with existing cells
+    private readonly int[] _cells;         // row-major indices of the missing cells
     private readonly Task[] _workers;
     private readonly CancellationTokenSource _cts = new();
 
@@ -39,16 +41,16 @@ public class TurboSweep
     // Settings captured at start; edits during the run don't affect it.
     private readonly double _payoutRate, _winOdds, _minBet;
     private readonly double _multi0, _multiInc, _bank0, _bankInc;
-    private readonly int _episodesPerCell;
+    private readonly double _targetErrorPct;
 
     public double Multi0 => _multi0;
     public double MultiInc => _multiInc;
     public double Bank0 => _bank0;
     public double BankInc => _bankInc;
 
-    public TurboSweep(CasinoEngine engine, int rows)
+    public TurboSweep(CasinoEngine engine, int sweepRows)
     {
-        Rows = Math.Max(1, rows);
+        sweepRows = Math.Max(1, sweepRows);
         Cols = engine.PlotStartBankDataSetSize;
 
         _payoutRate = engine.CasinoPayoutRate;
@@ -58,13 +60,25 @@ public class TurboSweep
         _multiInc = engine.PlayerBetMultiIncrement;
         _bank0 = engine.SweepBankOrigin;
         _bankInc = engine.PlayerStartBankIncrement;
-        _episodesPerCell = engine.PlotPointDataSetSize;
+        _targetErrorPct = engine.TargetErrorPct;
+
+        var existing = engine.PlotZData.Where(r => r.Count > 0).ToList();
+
+        // Fill up to Sweep Rows; if the surface is already that deep, extend by another
+        // Sweep Rows beyond the current depth (finishing any partial row on the way).
+        int targetRows = existing.Count >= sweepRows ? existing.Count + sweepRows : sweepRows;
+
+        Rows = targetRows;
+        _cells = FindMissing(existing, targetRows).ToArray();
 
         _z = new double[Rows][];
         for (int r = 0; r < Rows; r++)
         {
             _z[r] = new double[Cols];
             Array.Fill(_z[r], double.NaN);
+            if (r < existing.Count)
+                for (int c = 0; c < Math.Min(existing[r].Count, Cols); c++)
+                    _z[r][c] = existing[r][c];
         }
 
         int workerCount = Math.Max(1, Environment.ProcessorCount - 1); // leave headroom for the UI
@@ -73,8 +87,19 @@ public class TurboSweep
             .ToArray();
     }
 
+    private List<int> FindMissing(List<List<double>> existing, int targetRows)
+    {
+        var missing = new List<int>();
+        for (int r = 0; r < targetRows; r++)
+        {
+            int have = r < existing.Count ? Math.Min(existing[r].Count, Cols) : 0;
+            for (int c = have; c < Cols; c++) missing.Add(r * Cols + c);
+        }
+        return missing;
+    }
+
     public int CellsDone => Volatile.Read(ref _cellsDone);
-    public int CellsTotal => Rows * Cols;
+    public int CellsTotal => _cells.Length;
     public long RollsSoFar => Interlocked.Read(ref _rolls);
     public bool IsFinished => _workers.All(w => w.IsCompleted);
     public bool WasCancelled => _cts.IsCancellationRequested;
@@ -84,9 +109,25 @@ public class TurboSweep
     /// <summary>Snapshot of the (possibly partial) surface; incomplete cells are NaN.</summary>
     public double[][] CopyZ() => _z.Select(row => (double[])row.Clone()).ToArray();
 
-    /// <summary>Completed result for merging into the engine. Only valid when finished uncancelled.</summary>
-    public System.Collections.Generic.List<System.Collections.Generic.List<double>> ToPlotData()
-        => _z.Select(row => row.ToList()).ToList();
+    /// <summary>
+    /// The surface as engine plot data: the contiguous row-major prefix up to the first
+    /// unfinished cell (so a cancelled run merges everything completed so far).
+    /// </summary>
+    public List<List<double>> ToPlotData()
+    {
+        var rows = new List<List<double>>();
+        foreach (var srcRow in _z)
+        {
+            var row = new List<double>();
+            foreach (var v in srcRow)
+            {
+                if (double.IsNaN(v)) { if (row.Count > 0) rows.Add(row); return rows; }
+                row.Add(v);
+            }
+            rows.Add(row);
+        }
+        return rows;
+    }
 
     private void WorkerLoop()
     {
@@ -97,47 +138,50 @@ public class TurboSweep
 
         while (!ct.IsCancellationRequested)
         {
-            int idx = Interlocked.Increment(ref _nextCell);
-            if (idx >= Rows * Cols) break;
+            int i = Interlocked.Increment(ref _nextCell);
+            if (i >= _cells.Length) break;
 
+            int idx = _cells[i];
             int r = idx / Cols;
             int c = idx % Cols;
             double multi = _multi0 + r * _multiInc;
             double bank0 = _bank0 + c * _bankInc;
 
             long cellRolls = 0;
-            double avgPct = RunCell(multi, bank0, rng, ref cellRolls, ct);
+            double avgPct = RunCell(multi, bank0, rng, ref cellRolls, ct, out double ci, out int episodes);
             Interlocked.Add(ref _rolls, cellRolls);
 
             if (double.IsNaN(avgPct)) break; // cancelled mid-cell
 
             _z[r][c] = avgPct;               // exclusive slot — no lock needed
+            if (cellRolls > 0)               // never-bets cell: not a leaderboard-worthy result
+                Results.Enqueue(new CellResult(multi, bank0, _winOdds, _payoutRate, avgPct, ci, episodes));
             Interlocked.Increment(ref _cellsDone);
         }
 
-        if (Volatile.Read(ref _cellsDone) == Rows * Cols) Elapsed.Stop();
+        if (Volatile.Read(ref _cellsDone) == _cells.Length) Elapsed.Stop();
     }
 
     /// <summary>
-    /// Run exactly PlotPointDataSetSize episodes at one (multi, bank) coordinate and
-    /// return the average net profit as % of the start bank — the same quantity the
-    /// live sweep records (see the class remarks on why the counts match).
+    /// Run episodes at one (multi, bank) coordinate until the 95% CI half-width of the
+    /// mean net % reaches the target (same floor/cadence/cap as CasinoEngine.CellComplete).
     /// The sweep locks max bank to start bank, exactly like the live engine's sweep.
     /// </summary>
-    private double RunCell(double multi, double startBank, Random rng, ref long rolls, CancellationToken ct)
+    private double RunCell(double multi, double startBank, Random rng, ref long rolls,
+        CancellationToken ct, out double ci, out int episodes)
     {
-        double sumNet = 0;
+        int n = 0;
+        double mean = 0, m2 = 0;
+        ci = double.PositiveInfinity;
 
-        for (int episode = 0; episode < _episodesPerCell; episode++)
+        while (true)
         {
-            if (ct.IsCancellationRequested) return double.NaN;
+            if (ct.IsCancellationRequested) { episodes = n; return double.NaN; }
 
             // One episode == the live engine between softResets.
             double bank = startBank;
             double takeHome = 0;
             double bet = _minBet;   // post-softReset state (current bet = casino min bet)
-            int wins = 0;
-            int episodeRolls = 0;
 
             // endRound check, mirroring PlayRound: stop when the next raised bet
             // no longer fits in the bank.
@@ -146,7 +190,7 @@ public class TurboSweep
                 bet = Math.Max(_minBet, bet * multi);
                 if (bet > bank) bet = bank;
                 bank -= bet;
-                episodeRolls++;
+                rolls++;
 
                 if (rng.NextDouble() * 100 < _winOdds)
                 {
@@ -155,15 +199,25 @@ public class TurboSweep
                     double overflow = bank - startBank; // max bank == start bank in the sweep
                     if (overflow > 0) { takeHome += overflow; bank -= overflow; }
                     bet = _minBet;
-                    wins++;
                 }
                 // Lose(): nothing — the refill branch is unreachable (bet is clamped to bank).
             }
 
-            rolls += episodeRolls;
-            sumNet += takeHome + bank - startBank;
-        }
+            double net = takeHome + bank - startBank;
+            n++;
+            double delta = net - mean;
+            mean += delta / n;
+            m2 += delta * (net - mean);
 
-        return (sumNet / _episodesPerCell) / startBank * 100;
+            if (n >= CasinoEngine.CellEpisodeCap
+                || (n >= CasinoEngine.CellEpisodeFloor && (n & 63) == 0
+                    && (ci = 1.96 * Math.Sqrt(m2 / ((double)n * (n - 1))) / startBank * 100) <= _targetErrorPct))
+            {
+                episodes = n;
+                if (double.IsPositiveInfinity(ci) && n >= 2)
+                    ci = 1.96 * Math.Sqrt(m2 / ((double)n * (n - 1))) / startBank * 100;
+                return mean / startBank * 100;
+            }
+        }
     }
 }
