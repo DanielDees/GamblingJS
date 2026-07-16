@@ -133,6 +133,21 @@ public class MainViewModel : ViewModelBase, IDisposable
                 continue;
             }
 
+            // Watch mode: with the chart on, full speed is meaningless (the chart clears
+            // every episode) and the per-roll chart bookkeeping allocates inside the lock
+            // hard enough to stall the UI in GC. Drop to a human-watchable pace instead.
+            bool watch;
+            lock (_engine.Sync) watch = _engine.ChartEnabled;
+            if (watch)
+            {
+                lock (_engine.Sync)
+                {
+                    for (int i = 0; i < 8; i++) _engine.PlayRound();
+                }
+                try { Task.Delay(33, ct).Wait(ct); } catch (OperationCanceledException) { break; }
+                continue;
+            }
+
             sw.Restart();
             lock (_engine.Sync)
             {

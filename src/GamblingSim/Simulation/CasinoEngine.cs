@@ -50,7 +50,7 @@ public class CasinoEngine
     /// half-width of the cell's mean net % is at or below this (in % of start bank).
     /// Replaces the web app's fixed episodes-per-cell count.
     /// </summary>
-    public double TargetErrorPct = 0.5;
+    public double TargetErrorPct = 0.3;
 
     /// <summary>Don't trust the variance estimate before this many episodes (heavy-tailed outcomes).</summary>
     public const int CellEpisodeFloor = 256;

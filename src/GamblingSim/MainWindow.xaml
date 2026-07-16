@@ -15,11 +15,11 @@
             <Border Style="{StaticResource Card}">
                 <StackPanel>
                     <TextBlock Style="{StaticResource CardTitle}" Text="Settings" Foreground="{StaticResource AccentSecondary}"/>
-                    <DockPanel Style="{StaticResource CardRow}"><TextBlock Style="{StaticResource Info}" ToolTip="Number of recent rolls the 2D chart keeps on screen."/><TextBlock Text="History"/><TextBox Text="{Binding History}"/></DockPanel>
+                    <DockPanel Style="{StaticResource CardRow}" Visibility="{Binding ChartEnabled, Converter={StaticResource BoolToVis}}"><TextBlock Style="{StaticResource Info}" ToolTip="Number of recent rolls the 2D chart keeps on screen."/><TextBlock Text="History"/><TextBox Text="{Binding History}"/></DockPanel>
                     <DockPanel Style="{StaticResource CardRow}"><TextBlock Style="{StaticResource Info}" ToolTip="Bankroll each episode starts with. Also the origin of the heatmap's WIDTH axis (start bank); the sweep steps it by Start Bank Increment per column."/><TextBlock Text="Start Bank"/><TextBox Text="{Binding PlayerStartBank, StringFormat=F2}"/></DockPanel>
                     <DockPanel Style="{StaticResource CardRow}"><TextBlock Style="{StaticResource Info}" ToolTip="Winnings above this are skimmed into Take Home. The sweep keeps it locked to Start Bank."/><TextBlock Text="Max Bank"/><TextBox Text="{Binding PlayerMaxBank, StringFormat=F2}"/></DockPanel>
                     <DockPanel Style="{StaticResource CardRow}"><TextBlock Style="{StaticResource Info}" ToolTip="Bet multiplier applied after each loss (the Martingale factor). Also the origin of the heatmap's LENGTH axis (rows); the sweep steps it by Bet Multi Increment per row."/><TextBlock Text="Bet Multi"/><TextBox Text="{Binding PlayerBetMulti, StringFormat=F2}"/></DockPanel>
-                    <DockPanel Style="{StaticResource CardRow}"><TextBlock Style="{StaticResource Info}" ToolTip="Show the 2D bank / take-home / net-profit chart."/><TextBlock Text="Chart Enabled"/><CheckBox IsChecked="{Binding ChartEnabled}"/></DockPanel>
+                    <DockPanel Style="{StaticResource CardRow}"><TextBlock Style="{StaticResource Info}" ToolTip="Show the 2D bank / take-home / net-profit chart. Watching slows the live table to ~240 rolls/s so individual bets are visible; turbo speed is unaffected."/><TextBlock Text="Chart Enabled"/><CheckBox IsChecked="{Binding ChartEnabled}"/></DockPanel>
                     <DockPanel Style="{StaticResource CardRow}"><TextBlock Style="{StaticResource Info}" ToolTip="Show the 3D heatmap."/><TextBlock Text="Plot Enabled"/><CheckBox IsChecked="{Binding PlotEnabled}"/></DockPanel>
                     <DockPanel Style="{StaticResource CardRow}"><TextBlock Style="{StaticResource Info}" ToolTip="End the episode when the next raised bet no longer fits in the bank, instead of betting whatever remains."/><TextBlock Text="Roll Only Safe Bets"/><CheckBox IsChecked="{Binding RollOnlySafe}"/></DockPanel>
                     <DockPanel Style="{StaticResource CardRow}"><TextBlock Style="{StaticResource Info}" ToolTip="Show the legacy General and Player live-stat cards and tabs from the original web app."/><TextBlock Text="Show Legacy Cards"/><CheckBox IsChecked="{Binding ShowLegacy}"/></DockPanel>
@@ -256,7 +256,6 @@
             <DockPanel>
                 <TextBlock Text="{Binding RollsPerSecondText}" Foreground="{StaticResource AccentSuccess}" FontWeight="Bold"/>
                 <TextBlock Text="{Binding SweepText}" Foreground="{StaticResource TextDim}" Margin="24,0,0,0"/>
-                <TextBlock Text="{Binding TurboStatusText}" Foreground="#FF6B4A" Margin="24,0,0,0"/>
                 <TextBlock HorizontalAlignment="Right" Foreground="{StaticResource TextDim}">
                     <Run Text="Dataset: "/><Run Text="{Binding SavedDatasetSize, Mode=OneWay}"/>
                 </TextBlock>
