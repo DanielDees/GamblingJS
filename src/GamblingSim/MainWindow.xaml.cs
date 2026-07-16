@@ -31,6 +31,10 @@ public partial class MainWindow : Window
         _vm.PropertyChanged += OnVmPropertyChanged;
         UpdateVizLayout();
 
+        // Keep the analytic sampler's per-axis budget matched to what's actually visible.
+        Viewport.SizeChanged += (_, _) => UpdateSurfaceBudget();
+        Loaded += (_, _) => UpdateSurfaceBudget();
+
         Closing += (_, _) => _vm.Dispose();
     }
 
@@ -61,6 +65,14 @@ public partial class MainWindow : Window
     }
 
     private void ResetView_Click(object sender, RoutedEventArgs e) => Viewport.ZoomExtents(400);
+
+    /// <summary>~1.5 analytic samples per device pixel of the viewport's larger dimension.</summary>
+    private void UpdateSurfaceBudget()
+    {
+        var dpi = VisualTreeHelper.GetDpi(this);
+        double dim = Math.Max(Viewport.ActualWidth * dpi.DpiScaleX, Viewport.ActualHeight * dpi.DpiScaleY);
+        if (dim > 0) _vm.SurfacePixelBudget = (int)Math.Ceiling(dim * 1.5);
+    }
 
     /// <summary>Plotly-style hover: name the grid cell under the cursor.</summary>
     private void Viewport_MouseMove(object sender, MouseEventArgs e)

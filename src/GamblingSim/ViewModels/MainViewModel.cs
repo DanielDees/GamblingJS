@@ -95,7 +95,7 @@ public class MainViewModel : ViewModelBase, IDisposable
 
         if (_surfaceView != 0)
         {
-            var mz = ApplyModelView(z, grid);
+            var mz = ApplyModelView(z, ref grid);
             if (mz == null) return;   // analytic surface unchanged — skip an identical mesh rebuild
             z = mz;
         }
@@ -107,7 +107,7 @@ public class MainViewModel : ViewModelBase, IDisposable
     /// holes, rendered even before any simulation exists. Residual: simulated − model per
     /// measured cell; NaN where there's no data or the model is only approximate.
     /// </summary>
-    private double[][]? ApplyModelView(double[][] z, PlotGrid grid)
+    private double[][]? ApplyModelView(double[][] z, ref PlotGrid grid)
     {
         double minBet = 0, odds = 0, payout = 0;
         int cols = 0;
@@ -122,25 +122,39 @@ public class MainViewModel : ViewModelBase, IDisposable
 
         if (_surfaceView is 1 or 2)
         {
-            // Mesh-size sanity cap: 2500 rows × width is already ~a million triangles.
-            int rows = Math.Min(2500, Math.Max(z.Length, _plotHistoryRows > 0 ? _plotHistoryRows : cols));
-            var key = (rows, cols, grid, minBet, odds, payout);
+            int rows = Math.Max(z.Length, _plotHistoryRows > 0 ? _plotHistoryRows : cols);
+
+            // Screen-density decimation: past ~1.5 samples per viewport pixel, extra
+            // vertices are invisible — sample the formula at a stride instead, so huge
+            // grids render at bounded mesh cost. Increments scale with the stride, which
+            // keeps hover labels exact at the sampled coordinates.
+            int budget = Math.Max(300, SurfacePixelBudget);
+            int strideR = Math.Max(1, (rows + budget - 1) / budget);
+            int strideC = Math.Max(1, (cols + budget - 1) / budget);
+            int rowsS = (rows + strideR - 1) / strideR;
+            int colsS = (cols + strideC - 1) / strideC;
+            var dGrid = grid with { MultiInc = grid.MultiInc * strideR, BankInc = grid.BankInc * strideC };
+
+            var key = (rowsS, colsS, dGrid, minBet, odds, payout);
             if (key == _analyticKey) return null;   // identical to what's already on screen
             _analyticKey = key;
-            return AnalyticModel.Surface(rows, cols,
-                grid.Multi0, grid.MultiInc, grid.Bank0, grid.BankInc, minBet, odds, payout);
+
+            grid = dGrid;
+            return AnalyticModel.Surface(rowsS, colsS,
+                dGrid.Multi0, dGrid.MultiInc, dGrid.Bank0, dGrid.BankInc, minBet, odds, payout);
         }
 
+        var g = grid;   // lambdas can't capture the ref parameter (residual never rewrites it)
         var rz = new double[z.Length][];
         Parallel.For(0, z.Length, r =>
         {
             var row = new double[z[r].Length];
-            double multi = grid.Multi0 + r * grid.MultiInc;
+            double multi = g.Multi0 + r * g.MultiInc;
             for (int c = 0; c < row.Length; c++)
             {
                 double v = z[r][c];
                 if (!double.IsFinite(v)) { row[c] = double.NaN; continue; }
-                var m = AnalyticModel.Evaluate(multi, grid.Bank0 + c * grid.BankInc, minBet, odds, payout);
+                var m = AnalyticModel.Evaluate(multi, g.Bank0 + c * g.BankInc, minBet, odds, payout);
                 row[c] = m.Exact ? v - m.NetPct : double.NaN;
             }
             rz[r] = row;
@@ -490,6 +504,13 @@ public class MainViewModel : ViewModelBase, IDisposable
 
     /// <summary>Casino-parameter snapshot so hover-label model lookups don't need the engine lock.</summary>
     public (double MinBet, double WinOdds, double Payout) ModelParams { get; private set; } = (1, 48.6, 1);
+
+    /// <summary>
+    /// Analytic-view sample budget per axis: ~1.5× the viewport's larger dimension in
+    /// device pixels (kept current by the window on resize). More samples than this are
+    /// sub-pixel and only cost mesh weight.
+    /// </summary>
+    public int SurfacePixelBudget { get; set; } = 1200;
 
     private string _modelReadoutText = "…";
     public string ModelReadoutText { get => _modelReadoutText; private set => Set(ref _modelReadoutText, value); }
